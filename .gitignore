@@ -1,0 +1,9 @@
+# built binaries
+bin/
+
+# secrets and local config (Keycloak client secret, NICo token)
+.env
+*.local
+
+# macOS
+.DS_Store
