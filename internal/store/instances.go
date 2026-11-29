@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 )
 
 type Instance struct {
@@ -15,13 +14,12 @@ type Instance struct {
 	Label          string    `json:"label"`
 	ProvType       string    `json:"prov_type"`
 	InstanceType   string    `json:"instance_type"`
-	OSProfile      string    `json:"os_profile,omitempty"`
-	Status         string    `json:"status"`
+	OSProfile      string    `json:"os_profile"`
+	Status         Status    `json:"status"`
 	StatusReason   string    `json:"status_reason,omitempty"`
 	IdempotencyKey string    `json:"-"`
 	CreatedAt      time.Time `json:"created_at"`
 }
-
 
 type InstanceStore interface {
 	CreateInstance(ctx context.Context, in Instance) (Instance, error)
@@ -45,17 +43,57 @@ func scanInstance(row pgx.Row) (Instance, error) {
 }
 
 func (p *Postgres) CreateInstance(ctx context.Context, in Instance) (Instance, error) {
-	row := p.pool.QueryRow(ctx, `insert into instances
+	tx, err := p.pool.Begin(ctx)
+	if err != nil {
+		return Instance{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	// Lock the organization row so concurrent creates for the same org run one at a time.
+	var bmQuota, vmQuota int
+	err = tx.QueryRow(ctx, `select bm_quota, vm_quota from organizations where id=$1 for update`,
+		in.OrgID).Scan(&bmQuota, &vmQuota)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Instance{}, ErrNotFound
+	}
+	if err != nil {
+		return Instance{}, err
+	}
+
+	// A retried request must return the original instance even when the org is at quota.
+	var exists bool
+	err = tx.QueryRow(ctx, `select exists (select 1 from instances where org_id=$1 and idempotency_key=$2)`,
+		in.OrgID, in.IdempotencyKey).Scan(&exists)
+	if err != nil {
+		return Instance{}, err
+	}
+	if exists {
+		return Instance{}, ErrDuplicateKey
+	}
+
+	quota := vmQuota
+	if in.ProvType == "bare_metal" {
+		quota = bmQuota
+	}
+	var used int
+	err = tx.QueryRow(ctx, `select count(*) from instances where org_id=$1 and prov_type=$2 and status <> $3`,
+		in.OrgID, in.ProvType, StatusFailed).Scan(&used)
+	if err != nil {
+		return Instance{}, err
+	}
+	if used >= quota {
+		return Instance{}, ErrQuotaExceeded
+	}
+
+	created, err := scanInstance(tx.QueryRow(ctx, `insert into instances
 		(id, org_id, label, prov_type, instance_type, os_profile, status, idempotency_key)
 		values ($1, $2, $3, $4, $5, $6, $7, $8)
 		returning `+instanceColumns,
-		in.ID, in.OrgID, in.Label, in.ProvType, in.InstanceType, in.OSProfile, in.Status, in.IdempotencyKey)
-	created, err := scanInstance(row)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "23505" { // unique_violation
-		return Instance{}, ErrDuplicateKey
+		in.ID, in.OrgID, in.Label, in.ProvType, in.InstanceType, in.OSProfile, in.Status, in.IdempotencyKey))
+	if err != nil {
+		return Instance{}, err
 	}
-	return created, err
+	return created, tx.Commit(ctx)
 }
 
 func (p *Postgres) GetInstance(ctx context.Context, org, id string) (Instance, error) {

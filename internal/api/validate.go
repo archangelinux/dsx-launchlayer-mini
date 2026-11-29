@@ -4,13 +4,17 @@ import "strings"
 
 var instanceTypes = map[string][]string{
 	"bare_metal": {"bm-gpu-8x"},
-	"vm": {"vm-small", "vm-medium"},
+	"vm":         {"vm-small", "vm-medium"},
 }
 
 func validate(req CreateRequest) *APIError {
 	if req.Label == "" {
 		return &APIError{Code: "invalid_argument", Field: "label",
 			Message: "label is required"}
+	}
+	if req.OSProfile == "" {
+		return &APIError{Code: "invalid_argument", Field: "os_profile",
+			Message: "os_profile is required"}
 	}
 	allowed, ok := instanceTypes[req.ProvType]
 	if !ok {

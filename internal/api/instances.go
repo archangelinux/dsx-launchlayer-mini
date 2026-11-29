@@ -50,13 +50,13 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := store.Instance{
-		ID: newID(),
-		OrgID: org,
-		Label: req.Label,
-		ProvType: req.ProvType,
-		InstanceType: req.InstanceType,
-		OSProfile: req.OSProfile,
-		Status: "Pending",
+		ID:             newID(),
+		OrgID:          org,
+		Label:          req.Label,
+		ProvType:       req.ProvType,
+		InstanceType:   req.InstanceType,
+		OSProfile:      req.OSProfile,
+		Status:         store.StatusPending,
 		IdempotencyKey: key,
 	}
 
@@ -68,6 +68,10 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, 200, existing)
+		return
+	}
+	if errors.Is(err, store.ErrQuotaExceeded) {
+		writeError(w, 403, APIError{Code: "quota_exceeded", Message: req.ProvType + " quota reached for this organization"})
 		return
 	}
 	if err != nil {

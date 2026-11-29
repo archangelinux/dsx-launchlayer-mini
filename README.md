@@ -96,7 +96,7 @@ The power and cooling agents in NVIDIA's demos are built by partners such as Pha
 - Idempotency is enforced by a unique index on (organization, idempotency key) in Postgres, which holds across restarts and replicas.
 - Workers claim operations with `SELECT ... FOR UPDATE SKIP LOCKED` and hold a lease, and when a worker dies its lease expires and another worker resumes from the saved step. NICo uses Temporal for this; a Postgres queue keeps this project small.
 - Timeouts and 5xx responses are retried with exponential backoff and jitter, while 4xx responses are treated as permanent and trigger the undo path.
-- If an undo keeps failing, the instance is marked `needs_attention` rather than silently dropped.
+- If an undo keeps failing, the instance is marked `Flagged` rather than silently dropped.
 - A request for another organization's instance returns 404, not 403.
 - Agents use the same API, auth and quotas as humans, with additional restrictions: the agent client has a lower quota and a rate limit, a create needs a prior plan, a delete or reboot needs a confirmation token, no tool operates in bulk, and every call is written to an audit log with its request ID. In production the Agent Gateway handles authentication, tenant identity and coarse rate limits, while validation, permissions, confirmation and audit stay in the server.
 - NICo and KubeVirt are accessed through Go interfaces, so unit tests can substitute fakes and `httptest` servers that return errors or hang.
