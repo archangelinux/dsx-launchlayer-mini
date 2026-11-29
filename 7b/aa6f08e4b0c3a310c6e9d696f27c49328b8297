@@ -1,0 +1,56 @@
+internal/store/instances.go
+  s_f6ecfe0505b2b4::t_3da34c48623082 18,79-80
+  s_f6ecfe0505b2b4::t_ce35da62769aec 46-78,81-88,92-94,96
+  s_f6ecfe0505b2b4::t_769f0449937141 17
+internal/store/status.go
+  s_f6ecfe0505b2b4::t_3da34c48623082 1-6,13
+  s_f6ecfe0505b2b4::t_d0d73fa9935df8 7-12
+internal/store/errors.go
+  s_f6ecfe0505b2b4::t_ce35da62769aec 6-8
+internal/store/schema.sql
+  s_f6ecfe0505b2b4::t_ff1d89f2e4214e 5-6,10-12
+  s_f6ecfe0505b2b4::t_530e01d12920dd 14,17
+  s_f6ecfe0505b2b4::t_d0d73fa9935df8 22
+  s_f6ecfe0505b2b4::t_10753e5afac173 1-4,7-9,13
+internal/store/organizations.go
+  h_e97ec9402955fe 1-10,13,20-21,23,25-26,28,32,34,36-37,41
+  s_f6ecfe0505b2b4::t_60d9816f60c205 11-12,14-19,22,24,27,29-31,33,35,38-40
+internal/api/instances.go
+  s_f6ecfe0505b2b4::t_ce35da62769aec 73-76
+  s_f6ecfe0505b2b4::t_bbb3c3b0a849c0 53-59
+internal/api/validate.go
+  s_f6ecfe0505b2b4::t_769f0449937141 7,15-17
+  s_f6ecfe0505b2b4::t_d3165f6e827382 18
+README.md
+  s_f6ecfe0505b2b4::t_d0d73fa9935df8 99
+internal/api/instances_test.go
+  s_f6ecfe0505b2b4::t_bbb3c3b0a849c0 33
+  s_f6ecfe0505b2b4::t_122dee095af062 15,95
+  s_f6ecfe0505b2b4::t_769f0449937141 120-123
+  s_f6ecfe0505b2b4::t_ce35da62769aec 28,34-35,37-40,209-238
+  s_f6ecfe0505b2b4::t_d33ff83dd66270 2-14,16-27,29-32,36,41-94,96-105,108-117,126-150,152-154,156-166,168-177,179-181,185,188,191-196,198-200,202-203,205-206,208,239-240
+  s_f6ecfe0505b2b4::t_f62fd7825aabd3 106-107,118-119,124-125,151,155,167,178,182-184,186-187,189-190,197,201,204,207
+internal/store/store.go
+  h_e97ec9402955fe 29
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "7baa6f08e4b0c3a310c6e9d696f27c49328b8297",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_f6ecfe0505b2b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2ee94f70-da69-4ff3-b860-6121eb809278",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
