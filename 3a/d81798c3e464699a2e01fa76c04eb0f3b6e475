@@ -1,0 +1,38 @@
+internal/clients/nico/clients.go
+  h_e97ec9402955fe 1-2
+  s_f6ecfe0505b2b4::t_5eb21535608ade 12,174,180-181
+  s_f6ecfe0505b2b4::t_8d446147bfa3c0 3-11,13-173,175-179,182-220
+internal/clients/nico/client_test.go
+  s_f6ecfe0505b2b4::t_8d446147bfa3c0 1-162
+internal/clients/nico/types.go
+  h_e97ec9402955fe 1-66
+internal/clients/nico/errors.go
+  h_e97ec9402955fe 1-2,12-14,21,26-27
+  s_f6ecfe0505b2b4::t_8d446147bfa3c0 3-11,15-20,22-25,28-32
+README.md
+  s_f6ecfe0505b2b4::t_e50e4a8f0e8f0f 123-124,126,132-134,137,139-142,144,158,161-169,173-206,238,248,250
+  s_f6ecfe0505b2b4::t_c0a6da66855689 44,254,256-261,265
+  h_e97ec9402955fe 240
+  s_f6ecfe0505b2b4::t_9bac12410418ad 74,111,170-172,232,244
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "3ad81798c3e464699a2e01fa76c04eb0f3b6e475",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_f6ecfe0505b2b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2ee94f70-da69-4ff3-b860-6121eb809278",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
