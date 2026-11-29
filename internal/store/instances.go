@@ -49,7 +49,7 @@ func (p *Postgres) CreateInstance(ctx context.Context, in Instance) (Instance, e
 	}
 	defer tx.Rollback(ctx)
 
-	// Lock the organization row so concurrent creates for the same org run one at a time.
+	// lock the organization row so concurrent creates for the same org run one at a time
 	var bmQuota, vmQuota int
 	err = tx.QueryRow(ctx, `select bm_quota, vm_quota from organizations where id=$1 for update`,
 		in.OrgID).Scan(&bmQuota, &vmQuota)
@@ -60,7 +60,7 @@ func (p *Postgres) CreateInstance(ctx context.Context, in Instance) (Instance, e
 		return Instance{}, err
 	}
 
-	// A retried request must return the original instance even when the org is at quota.
+	// a retried request must return the original instance even when the org is at quota
 	var exists bool
 	err = tx.QueryRow(ctx, `select exists (select 1 from instances where org_id=$1 and idempotency_key=$2)`,
 		in.OrgID, in.IdempotencyKey).Scan(&exists)
@@ -101,7 +101,7 @@ func (p *Postgres) GetInstance(ctx context.Context, org, id string) (Instance, e
 		`select `+instanceColumns+` from instances where org_id=$1 and id=$2`, org, id))
 }
 
-// GetInstanceByKey is what the create handler calls after ErrDuplicateKey, to return the instance the earlier request created.
+// called by the create handler after ErrDuplicateKey to return the instance the earlier request created
 func (p *Postgres) GetInstanceByKey(ctx context.Context, org, key string) (Instance, error) {
 	return scanInstance(p.pool.QueryRow(ctx,
 		`select `+instanceColumns+` from instances where org_id=$1 and idempotency_key=$2`, org, key))
@@ -135,4 +135,10 @@ func (p *Postgres) DeleteInstance(ctx context.Context, org, id string) error {
 		return ErrNotFound
 	}
 	return nil
+}
+
+// empties the instances table for integration tests
+func (p *Postgres) TruncateInstances(ctx context.Context) error {
+	_, err := p.pool.Exec(ctx, `truncate instances`)
+	return err
 }

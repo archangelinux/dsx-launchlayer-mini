@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,7 +13,7 @@ import (
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/store"
 )
 
-// memStore is an in-memory store.InstanceStore for testing handlers without Postgres
+// in-memory InstanceStore for testing handlers without Postgres
 type memStore struct {
 	mu    sync.Mutex
 	items map[string]store.Instance
@@ -86,13 +87,41 @@ func (m *memStore) DeleteInstance(_ context.Context, org, id string) error {
 	return nil
 }
 
+// treats the token string as the client ID so tests send "Bearer orange-org" without Keycloak
+type fakeVerifier struct{}
+
+func (fakeVerifier) ClientID(_ context.Context, raw string) (string, error) {
+	if raw == "bad" {
+		return "", errors.New("signature invalid")
+	}
+	return raw, nil
+}
+
+// holds the two seed organizations
+type memOrgStore struct{ byClient map[string]store.Organization }
+
+func newMemOrgStore() *memOrgStore {
+	return &memOrgStore{byClient: map[string]store.Organization{
+		"orange-org": {ID: "org-1", Name: "Orange Org", ClientID: "orange-org", BMQuota: 2, VMQuota: 3},
+		"lemon-labs": {ID: "org-2", Name: "Lemon Labs", ClientID: "lemon-labs", BMQuota: 2, VMQuota: 3},
+	}}
+}
+
+func (m *memOrgStore) GetOrgByClientID(_ context.Context, clientID string) (store.Organization, error) {
+	o, ok := m.byClient[clientID]
+	if !ok {
+		return store.Organization{}, store.ErrNotFound
+	}
+	return o, nil
+}
+
 func newTestRouter() http.Handler {
-	return NewRouter(NewHandler(newMemStore()))
+	return NewRouter(NewHandler(newMemStore()), fakeVerifier{}, newMemOrgStore())
 }
 
 const validBody = `{"label":"demo","prov_type":"bare_metal","instance_type":"bm-gpu-8x","os_profile":"ubuntu-24.04"}`
 
-// do runs one request through the router and returns the recorded response.
+// runs one request through the router and returns the recorded response
 func do(router http.Handler, method, path, body string, headers map[string]string) *httptest.ResponseRecorder {
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	for k, v := range headers {
@@ -104,7 +133,7 @@ func do(router http.Handler, method, path, body string, headers map[string]strin
 }
 
 func orange(key string) map[string]string {
-	return map[string]string{"X-Org-ID": "org-orange", "Idempotency-Key": key}
+	return map[string]string{"Authorization": "Bearer orange-org", "Idempotency-Key": key}
 }
 
 func TestCreateValidation(t *testing.T) {
@@ -122,8 +151,10 @@ func TestCreateValidation(t *testing.T) {
 		{"instance_type for wrong prov_type", `{"label":"x","prov_type":"vm","instance_type":"bm-gpu-8x","os_profile":"ubuntu-24.04"}`, orange("k4"), 400, "instance_type"},
 		{"unknown field", `{"label":"x","prov_type":"vm","instance_type":"vm-small","os_profile":"ubuntu-24.04","size":"big"}`, orange("k5"), 400, ""},
 		{"malformed json", `{"label":`, orange("k6"), 400, ""},
-		{"missing idempotency key", validBody, map[string]string{"X-Org-ID": "org-orange"}, 400, "Idempotency-Key"},
-		{"missing org", validBody, map[string]string{"Idempotency-Key": "k7"}, 401, ""},
+		{"missing idempotency key", validBody, map[string]string{"Authorization": "Bearer orange-org"}, 400, "Idempotency-Key"},
+		{"missing token", validBody, map[string]string{"Idempotency-Key": "k7"}, 401, ""},
+		{"invalid token", validBody, map[string]string{"Authorization": "Bearer bad", "Idempotency-Key": "k7"}, 401, ""},
+		{"unknown client", validBody, map[string]string{"Authorization": "Bearer nobody", "Idempotency-Key": "k7"}, 401, ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -179,7 +210,7 @@ func TestOrgIsolation(t *testing.T) {
 	var in store.Instance
 	json.Unmarshal(created.Body.Bytes(), &in)
 
-	lemon := map[string]string{"X-Org-ID": "org-lemon"}
+	lemon := map[string]string{"Authorization": "Bearer lemon-labs"}
 	if rec := do(router, "GET", "/v1/instances/"+in.ID, "", lemon); rec.Code != 404 {
 		t.Fatalf("lemon GET orange's instance: status = %d, want 404", rec.Code)
 	}
@@ -234,7 +265,7 @@ func TestQuota(t *testing.T) {
 	if rec := do(router, "POST", "/v1/instances", validBody, orange("k5")); rec.Code != 403 {
 		t.Fatalf("second organization's quota should not share: status = %d", rec.Code)
 	}
-	if rec := do(router, "POST", "/v1/instances", validBody, map[string]string{"X-Org-ID": "org-lemon", "Idempotency-Key": "k1"}); rec.Code != 202 {
+	if rec := do(router, "POST", "/v1/instances", validBody, map[string]string{"Authorization": "Bearer lemon-labs", "Idempotency-Key": "k1"}); rec.Code != 202 {
 		t.Fatalf("lemon create: status = %d, want 202", rec.Code)
 	}
 }

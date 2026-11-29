@@ -8,8 +8,6 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Organization is one row of the organizations table. Organizations are seeded
-// by the operator rather than created through the API.
 type Organization struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
@@ -19,7 +17,6 @@ type Organization struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// OrganizationStore resolves the organization behind an authenticated client.
 type OrganizationStore interface {
 	GetOrgByClientID(ctx context.Context, clientID string) (Organization, error)
 }

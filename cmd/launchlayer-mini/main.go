@@ -28,7 +28,11 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	router := api.NewRouter(api.NewHandler(db))
+	verifier, err := api.NewOIDCVerifier(ctx, os.Getenv("OIDC_ISSUER"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	router := api.NewRouter(api.NewHandler(db), verifier, db)
 	log.Println("listening on :" + port)
 	log.Fatal(http.ListenAndServe(":"+port, router))
 }

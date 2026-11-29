@@ -1,12 +1,16 @@
 package api
 
-import "net/http"
+import (
+	"net/http"
 
-func NewRouter(h *Handler) http.Handler {
+	"github.com/archangelinux/dsx-launchlayer-mini/internal/store"
+)
+
+func NewRouter(h *Handler, verifier TokenVerifier, orgs store.OrganizationStore) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /v1/instances", h.create)
 	mux.HandleFunc("GET /v1/instances", h.list)
 	mux.HandleFunc("GET /v1/instances/{id}", h.get)
 	mux.HandleFunc("DELETE /v1/instances/{id}", h.delete)
-	return withOrg(mux)
+	return withOrg(verifier, orgs, mux)
 }

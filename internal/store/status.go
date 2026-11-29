@@ -1,6 +1,7 @@
 package store
 
-// Status is the lifecycle state of an instance. Deleted instances have no row.
+// lifecycle state of an instance
+// deleted instances have no row
 type Status string
 
 const (

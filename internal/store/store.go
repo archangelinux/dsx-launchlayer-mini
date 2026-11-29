@@ -9,7 +9,7 @@ import (
 
 type Postgres struct{ pool *pgxpool.Pool }
 
-// New opens a connection pool at startup
+// opens a connection pool at startup
 func New(ctx context.Context, url string) (*Postgres, error) {
 	pool, err := pgxpool.New(ctx, url)
 	if err != nil {

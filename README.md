@@ -186,7 +186,7 @@ Dependencies: `github.com/jackc/pgx/v5` (Postgres driver).
 Add authentication so that every request belongs to an organization. Keycloak is an open-source server that issues access tokens; the API only verifies them.
 
 - Start Keycloak: `docker run -d --name keycloak -p 8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:latest start-dev`
-- In its admin console (`localhost:8180`), create a realm and one client per organization with "client credentials" turned on.
+- In its admin console (`localhost:8180`), create a realm (e.g. named "launchlayer") and one client per organization with "client credentials" turned on.
 - Write middleware that verifies the bearer token with Keycloak's public keys and maps the token's client ID to an organization.
 - Scope every query to that organization, and add a per-organization quota.
 
