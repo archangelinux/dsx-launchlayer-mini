@@ -1,24 +1,24 @@
 # dsx-launchlayer-mini
 
-A small reimplementation of LaunchLayer, the provisioning API of NVIDIA DSX OS. It is a multi-tenant Go service that hands out bare-metal machines and VMs to humans over REST and to AI agents over MCP. It coordinates NICo and KubeVirt as durable, asynchronous operations that roll back on failure.
+A mini implementation of LaunchLayer, the provisioning control plane in NVIDIA DSX OS. It is a multi-tenant Go service that provisions bare-metal machines and VMs for humans over REST and for AI agents over MCP, driving NICo and KubeVirt through durable background operations that roll back when a step fails.
 
-> Personal learning project, not affiliated with NVIDIA. LaunchLayer's own code is not public; this is modelled on NVIDIA's public NVKE, NICo and DSX Exchange documentation.
+> Personal learning project, not affiliated with NVIDIA. LaunchLayer's code is not public, so this project is modelled on NVIDIA's public NVKE, NICo and DSX Exchange documentation as of November 2026.
 
 ## Why this exists
 
-In an AI datacenter, the systems that provision servers, networks and VMs belong to different teams, run at different speeds and fail in different ways. LaunchLayer sits in front of them and presents one API that people and agents can both use. This project rebuilds that pattern at laptop scale, using the real software wherever it exists and simulating only the hardware.
+In an AI datacenter, servers, networks and VMs are provisioned by separate systems that belong to different teams, run at different speeds and fail in different ways. LaunchLayer presents a single API to people and agents and calls those systems on their behalf. This project rebuilds that pattern on a laptop, using the real software wherever it exists and simulating only the hardware.
 
-## Provisioning for tenants
+## What it provisions
 
 An organization asks for an **instance**, which is one of two kinds of machine.
 
-**`bare_metal`** is a whole physical server, and the tenant owns its operating system. Because the network is shared with every other tenant, something outside the tenant's control has to confine the server to its own network. On real hardware that is the server's BlueField DPU, a network card with its own processors and OS that the tenant cannot access, programmed by NICo. Here, NICo allocates the machine from its simulated inventory.
+**`bare_metal`** is a whole physical server whose operating system the tenant owns. The network is shared with every other tenant, however, so the server has to be confined to its own network by a component the tenant cannot control. On real hardware that is the BlueField DPU, the server's network card, which has its own processors and operating system and is programmed by NICo. In this project, NICo allocates the machine from its simulated inventory.
 
-**`vm`** is a virtual machine on a host the operator keeps, and the hypervisor is the isolation boundary. Here it is a KubeVirt `VirtualMachine`, in a namespace per organization with a NetworkPolicy that blocks traffic from other organizations.
+**`vm`** is a virtual machine on a host the operator keeps, isolated by the hypervisor. In this project it is a KubeVirt `VirtualMachine` in a namespace per organization, with a NetworkPolicy that blocks traffic from other organizations.
 
-LaunchLayer hands out machines, not containers. Tenants run their own containers on the machines they get, usually through Kubernetes clusters that NVKE builds on top.
+LaunchLayer provides machines rather than containers; tenants run containers themselves, usually in Kubernetes clusters that NVKE builds on those machines.
 
-To keep the scope small, there is one implicit site, and each organization gets one VPC, created on first use.
+Two simplifications limit the scope: there is a single site, and each organization has one VPC, created on first use.
 
 ## How a request runs
 
@@ -26,10 +26,10 @@ To keep the scope small, there is one implicit site, and each organization gets 
 POST /v1/instances {"name": "demo", "type": "bare_metal", "instance_type": "bm-gpu-8x", "os_profile": "ubuntu-24.04"}
 ```
 
-1. The OAuth2 bearer token is validated against Keycloak, and its client ID maps to an organization. The body is validated and the organization's quota checked.
+1. The OAuth2 bearer token is verified against Keycloak and its client ID identifies the organization, after which the body is validated and the organization's quota is checked.
 2. The instance and an operation record are written to Postgres in one transaction, and the response is `202 Accepted` with the operation ID.
-3. A background worker claims the operation and runs its steps. For `bare_metal`: ensure the organization's VPC in NICo, create the NICo instance, wait for Ready. For `vm`: ensure the organization's namespace and NetworkPolicy, create the `VirtualMachine` with `user_data` as cloud-init, wait for Ready.
-4. If a step fails permanently, the completed steps are undone in reverse and the instance is marked Failed with the reason. Otherwise it is marked Ready.
+3. A background worker claims the operation and runs its steps. For `bare_metal`: create the organization's VPC in NICo if missing, create the NICo instance, wait for Ready. For `vm`: create the organization's namespace and NetworkPolicy if missing, create the `VirtualMachine` with `user_data` as cloud-init, wait for Ready.
+4. If a step fails permanently, the completed steps are undone in reverse order and the instance is marked Failed with the reason; otherwise it is marked Ready.
 
 Progress is available at `GET /v1/operations/{id}`. Delete and reboot run as operations too.
 
@@ -58,12 +58,12 @@ Instance types: `bm-gpu-8x` for bare metal; `vm-small` and `vm-medium` for VMs.
 | NICo | NVIDIA Infra Controller, run unmodified in its local development mode |
 | kind cluster | Runs KubeVirt and the per-organization VM namespaces |
 
-## What stands in for the hardware
+## Hardware simulation
 
-| Hardware | Stand-in |
+| Hardware | Simulated by |
 |---|---|
-| Servers, BMCs and DPUs | NICo's machine-a-tron simulator, which serves mock Redfish BMCs and hosts so machines reach Ready with no servers |
-| KVM | QEMU software emulation in KubeVirt (`useEmulation: true`), since kind on Apple silicon has no KVM |
+| Servers, BMCs and DPUs | NICo's machine-a-tron simulator, which serves mock Redfish BMCs and hosts so that machines reach Ready without real servers |
+| KVM | QEMU software emulation in KubeVirt (`useEmulation: true`), because kind on Apple silicon has no KVM |
 | Kubernetes nodes | kind, where nodes are Docker containers |
 
 ## How it maps to NVIDIA
@@ -73,9 +73,9 @@ Instance types: `bm-gpu-8x` for bare metal; `vm-small` and `vm-medium` for VMs.
 | Servers, BMCs, DPUs, machine health | NICo | NICo, in its simulated-hardware mode |
 | Machines and VMs handed to tenants, their networks and identity | LaunchLayer | `launchlayer-mini` |
 | Kubernetes clusters built on those machines | NVKE, through the CAPLL controller | the `operator`, as a client |
-| Workloads inside those clusters: GPU scheduling, node health | KAI Scheduler, NVSentinel, Run:ai | out of scope: these act on clusters that exist only after LaunchLayer has handed out the machines |
+| Workloads inside those clusters: GPU scheduling, node health | KAI Scheduler, NVSentinel, Run:ai | out of scope, since these act on clusters that exist only after LaunchLayer has provided the machines |
 
-NVIDIA's public NVKE documentation describes LaunchLayer as an OAuth2-secured API over sites, organizations, VPCs, instance types, and host OS and VM profiles, with bare-metal and virtualized machine types. What runs beneath it is not documented.
+NVIDIA's NVKE documentation describes LaunchLayer as an OAuth2-secured API over sites, organizations, VPCs, instance types, host OS profiles and VM profiles, offering both bare-metal and virtualized machines. What runs beneath it is not documented.
 
 | Here | At NVIDIA |
 |---|---|
@@ -86,20 +86,20 @@ NVIDIA's public NVKE documentation describes LaunchLayer as an OAuth2-secured AP
 | Keycloak client per organization | LaunchLayer's OAuth2 clients |
 | NICo | NICo, the same software |
 | `operator` | CAPLL and `LaunchLayerMachine`, which NVKE uses to get machines |
-| `launchlayer-mcp` | An MCP server reached through the DSX Agent Gateway, whose own deployment docs configure a target named `launchlayer-mcp` |
+| `launchlayer-mcp` | An MCP server behind the DSX Agent Gateway, whose deployment docs configure a target named `launchlayer-mcp` |
 
-The power and cooling agents in NVIDIA's demos come from partners such as Phaidra, through DSX Exchange, and they do not provision machines. The MCP server here serves the other kind of agent: one that operates infrastructure through the same API a person uses.
+The power and cooling agents in NVIDIA's demos are built by partners such as Phaidra, integrate through DSX Exchange, and do not provision machines. The MCP server here serves a different kind of agent, one that operates infrastructure through the same API a person uses.
 
 ## Design notes
 
-- Every step and every undo is safe to run twice. Delivery is at-least-once: a crash right after a step succeeds, but before progress is saved, replays that step.
-- Idempotency is enforced by a unique index on (organization, idempotency key) in Postgres, so it holds across restarts and replicas.
-- Workers claim operations with `SELECT ... FOR UPDATE SKIP LOCKED` and a lease. When a worker dies, its lease expires and another worker resumes from the saved step. NICo itself uses Temporal for workflows; a Postgres queue keeps this project small.
-- Timeouts and 5xx responses are retried with exponential backoff and jitter. 4xx responses are permanent and trigger the undo path.
-- If an undo keeps failing, the instance is marked `needs_attention` rather than dropped.
+- Every step and every undo is safe to run twice, because delivery is at-least-once: a crash after a step succeeds but before progress is saved means the step runs again on restart.
+- Idempotency is enforced by a unique index on (organization, idempotency key) in Postgres, which holds across restarts and replicas.
+- Workers claim operations with `SELECT ... FOR UPDATE SKIP LOCKED` and hold a lease, and when a worker dies its lease expires and another worker resumes from the saved step. NICo uses Temporal for this; a Postgres queue keeps this project small.
+- Timeouts and 5xx responses are retried with exponential backoff and jitter, while 4xx responses are treated as permanent and trigger the undo path.
+- If an undo keeps failing, the instance is marked `needs_attention` rather than silently dropped.
 - A request for another organization's instance returns 404, not 403.
-- Agents use the same API, auth and quotas as humans. On top of that, the agent client has a lower quota and a rate limit, creates require a prior plan, deletes and reboots require a confirmation token, nothing operates in bulk, and every call is written to an audit log with its request ID. In production the Agent Gateway handles authentication, tenant identity and coarse rate limits; validation, permissions, confirmation and audit stay in the server.
-- NICo and KubeVirt sit behind Go interfaces, so unit tests run against fakes and `httptest` servers that return errors or hang.
+- Agents use the same API, auth and quotas as humans, with additional restrictions: the agent client has a lower quota and a rate limit, a create needs a prior plan, a delete or reboot needs a confirmation token, no tool operates in bulk, and every call is written to an audit log with its request ID. In production the Agent Gateway handles authentication, tenant identity and coarse rate limits, while validation, permissions, confirmation and audit stay in the server.
+- NICo and KubeVirt are accessed through Go interfaces, so unit tests can substitute fakes and `httptest` servers that return errors or hang.
 
 ## Repo layout
 
@@ -129,15 +129,15 @@ brew install go kind kubectl helm kubebuilder hey devspace virtctl
 | go | the Go compiler and toolchain | building and running every binary |
 | kind | runs a Kubernetes cluster inside Docker containers | the local cluster |
 | kubectl | the Kubernetes command-line client | inspecting and applying things in the cluster |
-| helm | package manager for Kubernetes; installs "charts" of manifests | installing KubeVirt-adjacent tooling and NICo's dependencies |
+| helm | package manager for Kubernetes. A chart is a bundle of manifests | installing NICo's dependencies |
 | kubebuilder | scaffolds a Go project for a custom resource and controller | generating the `operator/` folder |
-| hey | HTTP load generator | the load test, reports p50/p99 latency |
-| devspace | a developer tool that builds images and deploys a project into a cluster from a config file in the repo | NICo's dev stack is defined as a DevSpace project; `devspace deploy` brings it up |
-| virtctl | KubeVirt's command-line client, the VM equivalent of kubectl | starting, stopping and opening a console on VMs |
+| hey | HTTP load generator | the load test; reports p50 and p99 latency |
+| devspace | builds a project's images and deploys them into a cluster from a config file in the repo | bringing up NICo's dev stack with `devspace deploy` |
+| virtctl | KubeVirt's command-line client | starting, stopping and opening a console on VMs |
 
-Docker Desktop supplies the Docker engine that kind and the Postgres container run on.
+Docker Desktop provides the Docker engine that kind and the Postgres container run on.
 
-Create `deploy/kind.yaml` by hand (nothing generates it):
+Create `deploy/kind.yaml` by hand, since nothing generates it.
 
 ```yaml
 kind: Cluster
@@ -151,18 +151,16 @@ kind create cluster --name launch --config deploy/kind.yaml
 docker run -d --name pg -p 5432:5432 -e POSTGRES_PASSWORD=dev postgres:16
 DATABASE_URL=postgres://postgres:dev@localhost:5432/postgres PORT=8080 go run ./cmd/launchlayer-mini
 ```
-Docker Desktop needs about 6 GB of memory allocated (Settings, Resources).
+Docker Desktop needs about 6 GB of memory (Settings, Resources).
 
-NICo and KubeVirt can be run seperately to accomodate RAM constraints: build the bare-metal path with NICo running, and the VM path with KubeVirt running.
+NICo and KubeVirt each need several gigabytes of memory, so an 8 GB machine should run only one at a time: NICo while building the bare-metal path, KubeVirt while building the VM path.
 
 ## Build steps
 
 ### 1. Set up
 
-Local cluster and a database:
-
 - Write `deploy/kind.yaml` (contents under Running it), create the kind cluster, start Postgres.
-- Create the folders in Repo layout and initialise the module. The argument is the module path, the prefix every internal import uses; by convention it is the repo's eventual URL so `go get` can find it, but nothing contacts GitHub.
+- Create the folders in Repo layout and initialise the module. The argument is the module path, which prefixes every internal import and by convention matches the repo URL so that `go get` can locate the code once published. The command itself never contacts GitHub.
 
   ```sh
   go mod init github.com/archangelinux/dsx-launchlayer-mini
@@ -172,29 +170,33 @@ Local cluster and a database:
 
 ### 2. Instances API
 
-Build the API itself, with no login and no real provisioning yet. Requests are saved to Postgres and stay `Pending`.
+Build the API with no login and no real provisioning, so requests are saved to Postgres and stay `Pending`.
 
 - `POST /v1/instances` validates the body and saves the instance.
 - `GET` returns one instance or a list; `DELETE` removes it.
 - Reject a bad `type` or `instance_type` with `400` and an error naming the allowed values.
 - Require an `Idempotency-Key` header and enforce it with a unique index, so a retried request returns the original instance instead of creating a second one.
 
+Dependencies: `github.com/jackc/pgx/v5` (Postgres driver).
+
 **Check:** the same idempotency key sent twice creates one row, even after restarting the server.
 
 ### 3. Authentication
 
-Add logins, so every request belongs to an organization. Keycloak is an open-source server that issues access tokens; your API only verifies them.
+Add authentication so that every request belongs to an organization. Keycloak is an open-source server that issues access tokens; the API only verifies them.
 
 - Start Keycloak: `docker run -d --name keycloak -p 8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:latest start-dev`
 - In its admin console (`localhost:8180`), create a realm and one client per organization with "client credentials" turned on.
 - Write middleware that verifies the bearer token with Keycloak's public keys and maps the token's client ID to an organization.
 - Scope every query to that organization, and add a per-organization quota.
 
-**Check:** one organization gets `404` for another's instance, and a create over quota returns `403`.
+Dependencies: `github.com/coreos/go-oidc/v3` (validates Keycloak JWTs via its discovery endpoint).
+
+**Check:** a request for another organization's instance returns `404`, and a create over quota returns `403`.
 
 ### 4. NICo
 
-Run NVIDIA's NICo locally with simulated hardware. Follow the devspace README in the NICo repo; machine-a-tron provides the simulated servers.
+Run NICo locally with simulated hardware by following the devspace README in the NICo repo; machine-a-tron provides the simulated servers.
 
 **Check:** NICo's API lists machines in the Ready state.
 
@@ -204,61 +206,71 @@ Write the Go code that calls NICo.
 
 - Give the HTTP client a timeout, and pass the request's context through.
 - Treat timeouts and `5xx` responses as retryable and `4xx` as permanent.
-- Test it against fake servers built with `httptest` before pointing it at real NICo.
+- Test it against fake servers built with `httptest` before pointing it at the real NICo.
 
-**Check:** tests cover success, a retried `500`, a permanent `400`, a timeout, and a delete of an instance that's already gone.
+Dependencies: none; the standard `net/http` client and `net/http/httptest`.
+
+**Check:** tests cover success, a retried `500`, a permanent `400`, a timeout, and a delete of an instance that is already gone.
 
 ### 6. Operations engine and bare metal
 
-Make provisioning actually happen, in the background.
+Make provisioning happen, in the background.
 
 - Workers claim operations from Postgres with `SELECT ... FOR UPDATE SKIP LOCKED`, so two workers never take the same one.
-- Bare-metal steps: create the organization's VPC in NICo, create the NICo instance, wait until it's Ready.
+- Bare-metal steps: create the organization's VPC in NICo, create the NICo instance, wait until it is Ready.
 - Retry failed steps with backoff. If a step fails for good, undo the earlier steps in reverse and mark the instance Failed.
 - Add reboot and console through NICo.
 
-**Check:** kill the server mid-operation and restart it, and the operation carries on; a forced NICo failure leaves no orphaned instance.
+**Check:** after the server is killed mid-operation and restarted, the operation resumes from its saved step, and a forced NICo failure leaves no orphaned instance.
 
 ### 7. KubeVirt and VMs
 
 Add the second instance type.
 
 - Install KubeVirt with software emulation turned on.
-- VM steps: create the organization's namespace, create a `VirtualMachine` from the OS profile, pass `user_data` to cloud-init, wait until it's Ready.
+- VM steps: create the organization's namespace, create a `VirtualMachine` from the OS profile, pass `user_data` to cloud-init, wait until it is Ready.
 - Add a NetworkPolicy per organization namespace that blocks traffic from other organizations.
+
+Dependencies: `kubevirt.io/client-go` (typed client for VirtualMachine objects; brings `k8s.io/client-go` with it).
 
 **Check:** a VM instance boots to a login prompt in `virtctl console`, and a connection from another organization's namespace fails.
 
 ### 8. MCP server
 
-Let AI agents use the API safely.
+Expose the API to AI agents, with guardrails.
 
 - Expose list, get, plan, create, delete and reboot as tools.
 - Creates need a plan first; deletes and reboots need a confirmation token.
 - Give the agent its own Keycloak client, a lower quota and a rate limit, and log every call to an audit table.
 
-**Check:** the five scenarios in `docs/scenarios.md` pass, judged by what's in the database rather than by what the agent says.
+Dependencies: `github.com/modelcontextprotocol/go-sdk` (MCP server), `golang.org/x/time/rate` (token-bucket rate limit).
+
+**Check:** the five scenarios in `docs/scenarios.md` pass, judged by the database rather than by what the agent says.
 
 ### 9. CAPLL-style controller
 
-Consume your own API from Kubernetes, the way NVKE consumes LaunchLayer.
+Consume the API from Kubernetes, the way NVKE consumes LaunchLayer.
 
 - Use Kubebuilder to create a `LaunchLayerInstance` resource.
-- Its controller gets a token, calls `POST /v1/instances`, and copies the status back.
+- Its controller obtains a token, calls `POST /v1/instances`, and writes the result into the resource's status.
 - A finalizer calls `DELETE` before the resource is removed.
+
+Dependencies: added by Kubebuilder inside `operator/`, which is its own Go module (`sigs.k8s.io/controller-runtime` and the Kubernetes API packages).
 
 **Check:** applying a resource creates a machine, and deleting the resource releases it.
 
 ### 10. Deploy and observe
 
-Run everything inside the cluster and make problems visible.
+Run everything inside the cluster and make failures visible.
 
 - Add a Dockerfile, Kubernetes manifests, `/healthz` and `/readyz`.
 - Log JSON with request IDs, and expose Prometheus metrics.
-- Break five things on purpose (Service selector, target port, CoreDNS, a readiness probe, NICo's reachability), then find each one from logs and metrics alone.
+- Break five things on purpose (a Service selector, a target port, CoreDNS, a readiness probe, and the route to NICo) and find each one from logs and metrics alone.
 - Load test with `hey`.
 
-**Check:** every break was diagnosed without looking at what you changed, and you have a p50/p99 latency to quote.
+Dependencies: `github.com/prometheus/client_golang` (metrics on `/metrics`). Logging uses the standard `log/slog`.
+
+**Check:** every break was diagnosed from logs and metrics alone, and a p50/p99 latency is recorded.
 
 ## References
 

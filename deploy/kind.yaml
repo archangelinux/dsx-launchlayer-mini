@@ -1,3 +1,6 @@
+# kind create cluster
+# single node / one Docker container as the control plane + running the workloads
+
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 nodes:

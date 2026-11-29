@@ -7,3 +7,6 @@ bin/
 
 # macOS
 .DS_Store
+
+# personal learning notes
+NOTES.md
