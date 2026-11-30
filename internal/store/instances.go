@@ -18,34 +18,44 @@ type Instance struct {
 	Status         Status    `json:"status"`
 	StatusReason   string    `json:"status_reason,omitempty"`
 	IdempotencyKey string    `json:"-"`
+	NICoInstanceID string    `json:"-"`
+	NICoVPCID      string    `json:"-"`
+	IP             string    `json:"ip,omitempty"`
+	ConsoleURL     string    `json:"-"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 
 type InstanceStore interface {
-	CreateInstance(ctx context.Context, in Instance) (Instance, error)
+	// inserts the instance and its create operation in one transaction
+	CreateInstance(ctx context.Context, in Instance) (Instance, Operation, error)
 	GetInstance(ctx context.Context, org, id string) (Instance, error)
 	GetInstanceByKey(ctx context.Context, org, key string) (Instance, error)
 	ListInstances(ctx context.Context, org string) ([]Instance, error)
-	DeleteInstance(ctx context.Context, org, id string) error
+	SetInstanceStatus(ctx context.Context, id string, status Status, reason string) error
+	// records what NICo assigned during provisioning
+	SetInstanceNICo(ctx context.Context, id, nicoInstanceID, nicoVPCID, ip, consoleURL string) error
+	// removes the row once the delete operation has released everything
+	RemoveInstance(ctx context.Context, id string) error
 }
 
 const instanceColumns = `id, org_id, label, prov_type, instance_type, os_profile,
-	status, status_reason, idempotency_key, created_at`
+	status, status_reason, idempotency_key, nico_instance_id, nico_vpc_id, ip, console_url, created_at`
 
 func scanInstance(row pgx.Row) (Instance, error) {
 	var in Instance
 	err := row.Scan(&in.ID, &in.OrgID, &in.Label, &in.ProvType, &in.InstanceType,
-		&in.OSProfile, &in.Status, &in.StatusReason, &in.IdempotencyKey, &in.CreatedAt)
+		&in.OSProfile, &in.Status, &in.StatusReason, &in.IdempotencyKey,
+		&in.NICoInstanceID, &in.NICoVPCID, &in.IP, &in.ConsoleURL, &in.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Instance{}, ErrNotFound
 	}
 	return in, err
 }
 
-func (p *Postgres) CreateInstance(ctx context.Context, in Instance) (Instance, error) {
+func (p *Postgres) CreateInstance(ctx context.Context, in Instance) (Instance, Operation, error) {
 	tx, err := p.pool.Begin(ctx)
 	if err != nil {
-		return Instance{}, err
+		return Instance{}, Operation{}, err
 	}
 	defer tx.Rollback(ctx)
 
@@ -54,10 +64,10 @@ func (p *Postgres) CreateInstance(ctx context.Context, in Instance) (Instance, e
 	err = tx.QueryRow(ctx, `select bm_quota, vm_quota from organizations where id=$1 for update`,
 		in.OrgID).Scan(&bmQuota, &vmQuota)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Instance{}, ErrNotFound
+		return Instance{}, Operation{}, ErrNotFound
 	}
 	if err != nil {
-		return Instance{}, err
+		return Instance{}, Operation{}, err
 	}
 
 	// a retried request must return the original instance even when the org is at quota
@@ -65,10 +75,10 @@ func (p *Postgres) CreateInstance(ctx context.Context, in Instance) (Instance, e
 	err = tx.QueryRow(ctx, `select exists (select 1 from instances where org_id=$1 and idempotency_key=$2)`,
 		in.OrgID, in.IdempotencyKey).Scan(&exists)
 	if err != nil {
-		return Instance{}, err
+		return Instance{}, Operation{}, err
 	}
 	if exists {
-		return Instance{}, ErrDuplicateKey
+		return Instance{}, Operation{}, ErrDuplicateKey
 	}
 
 	quota := vmQuota
@@ -79,10 +89,10 @@ func (p *Postgres) CreateInstance(ctx context.Context, in Instance) (Instance, e
 	err = tx.QueryRow(ctx, `select count(*) from instances where org_id=$1 and prov_type=$2 and status <> $3`,
 		in.OrgID, in.ProvType, StatusFailed).Scan(&used)
 	if err != nil {
-		return Instance{}, err
+		return Instance{}, Operation{}, err
 	}
 	if used >= quota {
-		return Instance{}, ErrQuotaExceeded
+		return Instance{}, Operation{}, ErrQuotaExceeded
 	}
 
 	created, err := scanInstance(tx.QueryRow(ctx, `insert into instances
@@ -91,9 +101,17 @@ func (p *Postgres) CreateInstance(ctx context.Context, in Instance) (Instance, e
 		returning `+instanceColumns,
 		in.ID, in.OrgID, in.Label, in.ProvType, in.InstanceType, in.OSProfile, in.Status, in.IdempotencyKey))
 	if err != nil {
-		return Instance{}, err
+		return Instance{}, Operation{}, err
 	}
-	return created, tx.Commit(ctx)
+	op, err := scanOperation(tx.QueryRow(ctx, `insert into operations
+		(id, instance_id, org_id, type, state)
+		values ($1, $2, $3, $4, $5)
+		returning `+operationColumns,
+		NewID(), created.ID, created.OrgID, OpCreate, OpPending))
+	if err != nil {
+		return Instance{}, Operation{}, err
+	}
+	return created, op, tx.Commit(ctx)
 }
 
 func (p *Postgres) GetInstance(ctx context.Context, org, id string) (Instance, error) {
@@ -126,8 +144,20 @@ func (p *Postgres) ListInstances(ctx context.Context, org string) ([]Instance, e
 	return out, rows.Err()
 }
 
-func (p *Postgres) DeleteInstance(ctx context.Context, org, id string) error {
-	tag, err := p.pool.Exec(ctx, `delete from instances where org_id=$1 and id=$2`, org, id)
+func (p *Postgres) SetInstanceStatus(ctx context.Context, id string, status Status, reason string) error {
+	_, err := p.pool.Exec(ctx, `update instances set status=$2, status_reason=$3 where id=$1`, id, status, reason)
+	return err
+}
+
+func (p *Postgres) SetInstanceNICo(ctx context.Context, id, nicoInstanceID, nicoVPCID, ip, consoleURL string) error {
+	_, err := p.pool.Exec(ctx, `update instances
+		set nico_instance_id=$2, nico_vpc_id=$3, ip=$4, console_url=$5 where id=$1`,
+		id, nicoInstanceID, nicoVPCID, ip, consoleURL)
+	return err
+}
+
+func (p *Postgres) RemoveInstance(ctx context.Context, id string) error {
+	tag, err := p.pool.Exec(ctx, `delete from instances where id=$1`, id)
 	if err != nil {
 		return err
 	}
@@ -137,8 +167,8 @@ func (p *Postgres) DeleteInstance(ctx context.Context, org, id string) error {
 	return nil
 }
 
-// empties the instances table for integration tests
+// empties the instances and operations tables for integration tests
 func (p *Postgres) TruncateInstances(ctx context.Context) error {
-	_, err := p.pool.Exec(ctx, `truncate instances`)
+	_, err := p.pool.Exec(ctx, `truncate instances, operations`)
 	return err
 }

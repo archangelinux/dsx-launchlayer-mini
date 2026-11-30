@@ -4,6 +4,7 @@ create table if not exists organizations (
     client_id  text not null unique,
     bm_quota   integer not null default 2 check (bm_quota >= 0),
     vm_quota   integer not null default 3 check (vm_quota >= 0),
+    nico_tenant_id text not null default '',
     created_at timestamptz not null default now()
 );
 
@@ -22,6 +23,27 @@ create table if not exists instances (
     status          text not null check (status in ('Pending','Provisioning','Ready','Failed','Deleting','Flagged')),
     status_reason   text not null default '',
     idempotency_key text not null,
+    nico_instance_id text not null default '',
+    nico_vpc_id      text not null default '',
+    ip               text not null default '',
+    console_url      text not null default '',
     created_at      timestamptz not null default now(),
     unique (org_id, idempotency_key)
 );
+
+
+create table if not exists operations (
+    id            text primary key,
+    instance_id   text not null,
+    org_id        text not null references organizations(id),
+    type          text not null check (type in ('create','delete','reboot')),
+    state         text not null check (state in ('pending','running','succeeded','failed')),
+    current_step  text not null default '',
+    attempts      integer not null default 0,
+    last_error    text not null default '',
+    claimed_until timestamptz,
+    created_at    timestamptz not null default now(),
+    updated_at    timestamptz not null default now()
+);
+
+create index if not exists operations_claim_idx on operations (created_at) where state = 'pending';

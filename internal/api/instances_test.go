@@ -7,85 +7,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/store"
+	"github.com/archangelinux/dsx-launchlayer-mini/internal/store/storetest"
 )
-
-// in-memory InstanceStore for testing handlers without Postgres
-type memStore struct {
-	mu    sync.Mutex
-	items map[string]store.Instance
-}
-
-func newMemStore() *memStore {
-	return &memStore{items: map[string]store.Instance{}}
-}
-
-func (m *memStore) CreateInstance(_ context.Context, in store.Instance) (store.Instance, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	used := 0
-	for _, existing := range m.items {
-		if existing.OrgID == in.OrgID && existing.IdempotencyKey == in.IdempotencyKey {
-			return store.Instance{}, store.ErrDuplicateKey
-		}
-		if existing.OrgID == in.OrgID && existing.ProvType == in.ProvType && existing.Status != store.StatusFailed {
-			used++
-		}
-	}
-	quota := map[string]int{"bare_metal": 2, "vm": 3}[in.ProvType]
-	if used >= quota {
-		return store.Instance{}, store.ErrQuotaExceeded
-	}
-	m.items[in.ID] = in
-	return in, nil
-}
-
-func (m *memStore) GetInstance(_ context.Context, org, id string) (store.Instance, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	in, ok := m.items[id]
-	if !ok || in.OrgID != org {
-		return store.Instance{}, store.ErrNotFound
-	}
-	return in, nil
-}
-
-func (m *memStore) GetInstanceByKey(_ context.Context, org, key string) (store.Instance, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for _, in := range m.items {
-		if in.OrgID == org && in.IdempotencyKey == key {
-			return in, nil
-		}
-	}
-	return store.Instance{}, store.ErrNotFound
-}
-
-func (m *memStore) ListInstances(_ context.Context, org string) ([]store.Instance, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	out := []store.Instance{}
-	for _, in := range m.items {
-		if in.OrgID == org {
-			out = append(out, in)
-		}
-	}
-	return out, nil
-}
-
-func (m *memStore) DeleteInstance(_ context.Context, org, id string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	in, ok := m.items[id]
-	if !ok || in.OrgID != org {
-		return store.ErrNotFound
-	}
-	delete(m.items, id)
-	return nil
-}
 
 // treats the token string as the client ID so tests send "Bearer orange-org" without Keycloak
 type fakeVerifier struct{}
@@ -97,26 +23,14 @@ func (fakeVerifier) ClientID(_ context.Context, raw string) (string, error) {
 	return raw, nil
 }
 
-// holds the two seed organizations
-type memOrgStore struct{ byClient map[string]store.Organization }
-
-func newMemOrgStore() *memOrgStore {
-	return &memOrgStore{byClient: map[string]store.Organization{
-		"orange-org": {ID: "org-1", Name: "Orange Org", ClientID: "orange-org", BMQuota: 2, VMQuota: 3},
-		"lemon-labs": {ID: "org-2", Name: "Lemon Labs", ClientID: "lemon-labs", BMQuota: 2, VMQuota: 3},
-	}}
-}
-
-func (m *memOrgStore) GetOrgByClientID(_ context.Context, clientID string) (store.Organization, error) {
-	o, ok := m.byClient[clientID]
-	if !ok {
-		return store.Organization{}, store.ErrNotFound
-	}
-	return o, nil
+var testOrgs = []store.Organization{
+	{ID: "org-1", Name: "Orange Org", ClientID: "orange-org", BMQuota: 2, VMQuota: 3},
+	{ID: "org-2", Name: "Lemon Labs", ClientID: "lemon-labs", BMQuota: 2, VMQuota: 3},
 }
 
 func newTestRouter() http.Handler {
-	return NewRouter(NewHandler(newMemStore()), fakeVerifier{}, newMemOrgStore())
+	mem := storetest.NewMemory(testOrgs...)
+	return NewRouter(NewHandler(mem, mem), fakeVerifier{}, mem)
 }
 
 const validBody = `{"label":"demo","prov_type":"bare_metal","instance_type":"bm-gpu-8x","os_profile":"ubuntu-24.04"}`
@@ -229,14 +143,33 @@ func TestDelete(t *testing.T) {
 	var in store.Instance
 	json.Unmarshal(created.Body.Bytes(), &in)
 
-	if rec := do(router, "DELETE", "/v1/instances/"+in.ID, "", orange("")); rec.Code != 204 {
-		t.Fatalf("delete: status = %d, want 204", rec.Code)
+	first := do(router, "DELETE", "/v1/instances/"+in.ID, "", orange(""))
+	if first.Code != 202 {
+		t.Fatalf("delete: status = %d, want 202", first.Code)
 	}
-	if rec := do(router, "GET", "/v1/instances/"+in.ID, "", orange("")); rec.Code != 404 {
-		t.Fatalf("get after delete: status = %d, want 404", rec.Code)
+	var resp struct {
+		Status      store.Status `json:"status"`
+		OperationID string       `json:"operation_id"`
 	}
-	if rec := do(router, "DELETE", "/v1/instances/"+in.ID, "", orange("")); rec.Code != 404 {
-		t.Fatalf("second delete: status = %d, want 404", rec.Code)
+	json.Unmarshal(first.Body.Bytes(), &resp)
+	if resp.Status != store.StatusDeleting || resp.OperationID == "" {
+		t.Fatalf("delete response: %s", first.Body.String())
+	}
+
+	second := do(router, "DELETE", "/v1/instances/"+in.ID, "", orange(""))
+	var again struct {
+		OperationID string `json:"operation_id"`
+	}
+	json.Unmarshal(second.Body.Bytes(), &again)
+	if second.Code != 202 || again.OperationID != resp.OperationID {
+		t.Fatalf("repeated delete should return the same operation: %d %s", second.Code, second.Body.String())
+	}
+
+	if rec := do(router, "GET", "/v1/operations/"+resp.OperationID, "", orange("")); rec.Code != 200 {
+		t.Fatalf("get operation: status = %d", rec.Code)
+	}
+	if rec := do(router, "GET", "/v1/operations/"+resp.OperationID, "", map[string]string{"Authorization": "Bearer lemon-labs"}); rec.Code != 404 {
+		t.Fatalf("another org's operation: status = %d, want 404", rec.Code)
 	}
 }
 

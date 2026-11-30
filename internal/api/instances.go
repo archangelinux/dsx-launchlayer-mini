@@ -1,8 +1,6 @@
 package api
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -17,16 +15,19 @@ type CreateRequest struct {
 	OSProfile    string `json:"os_profile"`
 }
 
-type Handler struct{ store store.InstanceStore }
-
-func NewHandler(s store.InstanceStore) *Handler {
-	return &Handler{store: s}
+type Handler struct {
+	store store.InstanceStore
+	ops   store.OperationStore
 }
 
-func newID() string {
-	b := make([]byte, 16)
-	rand.Read(b)
-	return hex.EncodeToString(b)
+func NewHandler(s store.InstanceStore, ops store.OperationStore) *Handler {
+	return &Handler{store: s, ops: ops}
+}
+
+// an instance together with the operation that is provisioning or changing it
+type instanceResponse struct {
+	store.Instance
+	OperationID string `json:"operation_id,omitempty"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -50,7 +51,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	in := store.Instance{
-		ID:             newID(),
+		ID:             store.NewID(),
 		OrgID:          org,
 		Label:          req.Label,
 		ProvType:       req.ProvType,
@@ -60,7 +61,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		IdempotencyKey: key,
 	}
 
-	created, err := h.store.CreateInstance(r.Context(), in)
+	created, op, err := h.store.CreateInstance(r.Context(), in)
 	if errors.Is(err, store.ErrDuplicateKey) {
 		existing, err := h.store.GetInstanceByKey(r.Context(), org, key)
 		if err != nil {
@@ -78,7 +79,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, APIError{Code: "internal", Message: err.Error()})
 		return
 	}
-	writeJSON(w, 202, created)
+	writeJSON(w, 202, instanceResponse{Instance: created, OperationID: op.ID})
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
@@ -103,8 +104,17 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"instances": items})
 }
 
+// a delete is an operation: the row stays, marked Deleting, until the engine has released everything
 func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
-	err := h.store.DeleteInstance(r.Context(), orgFrom(r), r.PathValue("id"))
+	h.startOperation(w, r, store.OpDelete)
+}
+
+func (h *Handler) reboot(w http.ResponseWriter, r *http.Request) {
+	h.startOperation(w, r, store.OpReboot)
+}
+
+func (h *Handler) console(w http.ResponseWriter, r *http.Request) {
+	in, err := h.store.GetInstance(r.Context(), orgFrom(r), r.PathValue("id"))
 	if errors.Is(err, store.ErrNotFound) {
 		writeError(w, 404, APIError{Code: "not_found", Message: "instance not found"})
 		return
@@ -113,5 +123,9 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, 500, APIError{Code: "internal", Message: err.Error()})
 		return
 	}
-	w.WriteHeader(204)
+	if in.ConsoleURL == "" {
+		writeError(w, 409, APIError{Code: "not_ready", Message: "instance has no console yet; its status is " + string(in.Status)})
+		return
+	}
+	writeJSON(w, 200, map[string]string{"serial_console_url": in.ConsoleURL})
 }

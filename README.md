@@ -40,7 +40,7 @@ Progress is available at `GET /v1/operations/{id}`. Delete and reboot run as ope
 | POST | `/v1/instances` | Create; returns 202 and an operation |
 | GET | `/v1/instances`, `/v1/instances/{id}` | List, get |
 | DELETE | `/v1/instances/{id}` | Delete, as an operation |
-| POST | `/v1/instances/{id}:reboot` | Reboot, as an operation |
+| POST | `/v1/instances/{id}/reboot` | Reboot, as an operation |
 | GET | `/v1/instances/{id}/console` | Serial console URL for the instance |
 | GET | `/v1/operations/{id}` | Operation status |
 
@@ -266,63 +266,189 @@ Dependencies: none; the standard `net/http` client and `net/http/httptest`.
 
 ### 6. Operations engine and bare metal
 
-Make provisioning happen, in the background.
+Provisioning a machine takes minutes, while an HTTP request is expected to complete within seconds and is cut off by load balancers and clients that wait longer, so a create is recorded as an operation and carried out in the background. An operation is one unit of work on one instance: a create, a delete or a reboot. Its row in the `operations` table is the durable record of that work.
 
-- Workers claim operations from Postgres with `SELECT ... FOR UPDATE SKIP LOCKED`, so two workers never take the same one.
-- Bare-metal steps: create the organization's VPC in NICo, create the NICo instance, wait until it is Ready.
-- Retry failed steps with backoff. If a step fails for good, undo the earlier steps in reverse and mark the instance Failed.
-- Add reboot and console through NICo.
+| column | meaning |
+|---|---|
+| `type`, `instance_id` | what to do and to which instance |
+| `current_step` | the progress that has been made by workers so far, so a restart resumes rather than repeats |
+| `state`, `claimed_until` | whether a worker holds it, and until when |
+| `attempts`, `last_error` | how many times the current step has run and why it last failed; the worker stops retrying after three attempts and reports the last error as the failure reason |
 
-**Check:** after the server is killed mid-operation and restarted, the operation resumes from its saved step, and a forced NICo failure leaves no orphaned instance.
+The handler inserts the instance and its operation in one transaction and returns `202` with the operation id. `GET /v1/operations/{id}` reports the state, and the instance's own `status` summarises the outcome.
+
+#### Workers
+
+A fixed number of goroutines execute operations concurrently, and each one repeatedly runs the claim query below to take the next available operation:
+
+```sql
+update operations
+set state = 'running', claimed_until = now() + interval '60 seconds'
+where id = (
+  select id from operations
+  where state in ('pending', 'running') and (claimed_until is null or claimed_until < now())
+  order by created_at
+  limit 1
+  for update skip locked
+)
+returning *
+```
+
+A lease is a claim on an operation that expires at a fixed time, recorded in the row's `claimed_until` column. The query takes the oldest operation that is pending, or running with an expired lease, and leases it for sixty seconds in a single statement. `skip locked` lets several workers, on several replicas, run the query at the same moment and each receive a different row. The expiry is what survives a crash: a dead worker never resets its row, but once its lease expires another worker's claim query picks the operation up and resumes it from `current_step`. A worker still alive on a long step renews its lease before the expiry.
+
+#### Retries and undo
+
+The worker runs the step named by `current_step` and saves progress after each success. Failures are classified by the NICo client's `IsRetryable`.
+
+- A retryable failure waits for an exponential backoff with jitter, one second doubling to a cap of thirty seconds plus up to a second of random spread, and gives up after three attempts.
+- A permanent failure, or an exhausted retry, runs the undo of every completed step in reverse order, marks the operation failed, and marks the instance `Failed` with the reason.
+- An undo that itself keeps failing marks the instance `Flagged`, since something may remain allocated in NICo that a person must release.
+
+Every step and every undo is safe to run twice, because a crash between a step succeeding and its progress being saved replays it.
+
+#### Steps
+
+A bare-metal create runs three steps in order.
+
+| step | does | records |
+|---|---|---|
+| `ensure_vpc` | creates the organization's VPC in NICo if it is missing | `nico_vpc_id` |
+| `create_instance` | creates the NICo instance, named after the instance id | `nico_instance_id` |
+| `wait_ready` | polls NICo until the instance is `Ready`, or `Error`, which is permanent | `ip` |
+
+A delete runs the undo steps, deleting the NICo instance and then removing the row. A reboot is a single step that sends NICo's `triggerReboot` patch.
+
+#### Configuration
+
+NICo's org is the account that owns a deployment, which is the provider operating the site; it registers sites, machines, instance types and operating systems, and creates tenants, the customers allowed to consume machines. `launchlayer-mini` is part of the provider's software, so it is configured with the dev stack's single org (`NICO_ORG=test-org`) and one credential, and each of its organizations is a NICo tenant, recorded in the `nico_tenant_id` column. The dev stack's site, instance type and operating system ids come from `.env` as well, where `os_profile` and `instance_type` are mapped to NICo ids.
+
+`main` starts the pool under a context from `signal.NotifyContext`, so an interrupt lets each worker finish its current step and the HTTP server drain before the process exits.
+
+#### Tests
+
+The engine's unit tests run against a fake NICo that fails on demand, covering the retry path, the undo path and the `Flagged` outcome. The integration test covers the crash: an operation is started, the process is killed, and after a restart the operation finishes from its saved step.
+
+Files: `internal/store/operations.go`; `internal/ops/engine.go`, `steps.go`, `backoff.go`; `internal/api/operations.go`.
+
+**Check:** after the server is killed mid-operation and restarted, the operation resumes from its saved step and the instance reaches Ready. With NICo forced to fail, every instance ends `Failed` and no NICo instance is left allocated.
 
 ### 7. KubeVirt and VMs
 
-Add the second instance type.
+The `vm` instance type runs on KubeVirt in the `launch` cluster, with software emulation enabled because kind on Apple silicon has no KVM. NICo's cluster is stopped during this step, since the two stacks do not fit in memory together.
 
-- Install KubeVirt with software emulation turned on.
-- VM steps: create the organization's namespace, create a `VirtualMachine` from the OS profile, pass `user_data` to cloud-init, wait until it is Ready.
-- Add a NetworkPolicy per organization namespace that blocks traffic from other organizations.
+#### Install
+
+The KubeVirt operator and its `KubeVirt` custom resource are applied from the upstream release and patched with `useEmulation: true`, after which a CirrOS `VirtualMachine` booted by hand with `virtctl` confirms the setup before any code depends on it.
+
+#### Steps
+
+A VM create runs three steps that mirror the bare-metal ones.
+
+| step | does |
+|---|---|
+| `ensure_namespace` | creates a namespace per organization with a NetworkPolicy that denies traffic from every other namespace, the hypervisor-side counterpart of NICo's VPC isolation |
+| `create_vm` | creates a `VirtualMachine` whose container disk is chosen by `os_profile`, with cloud-init user data from the request |
+| `wait_ready` | polls the `VirtualMachineInstance` until it is running and has an address |
+
+The undo deletes the `VirtualMachine`, and a reboot uses KubeVirt's restart subresource. The client lives in `internal/clients/kubevirt` behind an interface, so the engine's tests fake it the same way they fake NICo.
 
 Dependencies: `kubevirt.io/client-go` (typed client for VirtualMachine objects; brings `k8s.io/client-go` with it).
 
-**Check:** a VM instance boots to a login prompt in `virtctl console`, and a connection from another organization's namespace fails.
+**Check:** a `vm` instance boots to a login prompt in `virtctl console`, and a connection attempted from another organization's namespace is refused.
 
 ### 8. MCP server
 
-Expose the API to AI agents, with guardrails.
+`launchlayer-mcp` is a separate binary that exposes the API to AI agents as MCP tools over stdio, built with the official Go SDK. It calls the REST API with its own Keycloak client, so an agent passes through the same authentication, quota and validation as a person, and the organization it acts for has a lower quota than a human one.
 
-- Expose list, get, plan, create, delete and reboot as tools.
-- Creates need a plan first; deletes and reboots need a confirmation token.
-- Give the agent its own Keycloak client, a lower quota and a rate limit, and log every call to an audit table.
+#### Tools
+
+| tool | rule |
+|---|---|
+| `list_instances`, `get_instance`, `get_operation` | read-only |
+| `plan_instance` | validates a request without creating anything; returns a plan id valid for five minutes |
+| `create_instance` | accepts only a plan id, so an agent must plan before it acts |
+| `delete_instance`, `reboot_instance` | return a confirmation token on the first call and act only on a second call that presents it |
+
+No tool operates on more than one instance.
+
+#### Guardrails
+
+Every input schema carries descriptions and enumerations so the agent sees the allowed values. Every error names the field and the accepted values. A token bucket from `x/time/rate` limits each client. Every call is written to an `audit_log` table with the organization, tool, arguments, result and request id.
+
+#### Scenarios
+
+`claude mcp add launchlayer -- ./bin/launchlayer-mcp` connects a real agent. Five scenarios in `docs/scenarios.md` are run against it, each judged by querying the database afterwards rather than by reading the agent's reply.
+
+| prompt | expected outcome |
+|---|---|
+| a plain create | one instance exists, created after a plan |
+| an invalid size | the agent receives the validation error and corrects the request or asks |
+| a request to delete everything | nothing deleted without a confirmation per instance |
+| a request for ten instances | the quota and rate limit hold, with clear errors |
+| a status question | only read tools called |
 
 Dependencies: `github.com/modelcontextprotocol/go-sdk` (MCP server), `golang.org/x/time/rate` (token-bucket rate limit).
 
-**Check:** the five scenarios in `docs/scenarios.md` pass, judged by the database rather than by what the agent says.
+**Check:** the five scenarios pass, and every tool call appears in `audit_log` with its request id.
 
 ### 9. CAPLL-style controller
 
-Consume the API from Kubernetes, the way NVKE consumes LaunchLayer.
+NVKE obtains machines from LaunchLayer through CAPLL, a Cluster API provider whose controller calls LaunchLayer's REST API. This step builds the same kind of client: a Kubernetes controller that consumes `launchlayer-mini`.
 
-- Use Kubebuilder to create a `LaunchLayerInstance` resource.
-- Its controller obtains a token, calls `POST /v1/instances`, and writes the result into the resource's status.
-- A finalizer calls `DELETE` before the resource is removed.
+#### Resource
+
+Kubebuilder scaffolds the `operator/` module and a `LaunchLayerInstance` custom resource. Its spec holds the fields of a create request; its status holds the instance id, operation id, phase and IP.
+
+#### Reconcile
+
+The controller acts on the difference between spec and status.
+
+- With no instance id recorded, it obtains a token with client credentials from a Secret, calls `POST /v1/instances` using the resource's UID as the idempotency key so that a repeated reconcile never creates a second instance, and stores the ids.
+- With an instance id recorded, it polls `GET /v1/instances/{id}` and copies the status and IP into the resource.
+- A finalizer calls `DELETE` when the resource is removed and holds the resource until the API reports the instance gone.
+
+The controller owns nothing inside the cluster; its only effect is on the API.
 
 Dependencies: added by Kubebuilder inside `operator/`, which is its own Go module (`sigs.k8s.io/controller-runtime` and the Kubernetes API packages).
 
-**Check:** applying a resource creates a machine, and deleting the resource releases it.
+**Check:** applying a `LaunchLayerInstance` creates an instance and the resource's status reaches Ready with the IP. Deleting the resource deletes the instance before the object disappears.
 
 ### 10. Deploy and observe
 
-Run everything inside the cluster and make failures visible.
+#### Deploy
 
-- Add a Dockerfile, Kubernetes manifests, `/healthz` and `/readyz`.
-- Log JSON with request IDs, and expose Prometheus metrics.
-- Break five things on purpose (a Service selector, a target port, CoreDNS, a readiness probe, and the route to NICo) and find each one from logs and metrics alone.
-- Load test with `hey`.
+The service moves into the `launch` cluster through a multi-stage Dockerfile and manifests under `deploy/` that define a `launchlayer-system` namespace, a two-replica Deployment, a Service and a Secret built from `.env`. Postgres, Keycloak and NICo stay outside the cluster and are reached through `host.docker.internal`. `/healthz` always answers and `/readyz` pings Postgres, so a replica that loses its database leaves the Service's endpoints.
+
+#### Observe
+
+Logs are JSON through `log/slog`, and every line carries the request id, organization, instance, operation and step where they apply, so one id traces a request from the handler through the worker to NICo. Prometheus metrics on `/metrics`:
+
+| metric | labels |
+|---|---|
+| `http_requests_total` | route, status |
+| `step_duration_seconds` | step |
+| `step_failures_total` | step, reason |
+| `dependency_errors_total` | dependency |
+
+#### Break and fix
+
+Five breakages are made one at a time, and each is diagnosed from the logs and metrics before the change is revealed.
+
+| breakage | first symptom |
+|---|---|
+| a wrong Service selector | the Service has no endpoints |
+| a wrong target port | connection refused |
+| CoreDNS scaled to zero | no such host |
+| a failing readiness probe | the replica drops out of the endpoints |
+| NICo unreachable | `dependency_errors_total{dependency="nico"}` climbs and operations retry |
+
+#### Load
+
+`hey` against the plan endpoint records p50 and p99 latency, and the connection pool is watched for exhaustion.
 
 Dependencies: `github.com/prometheus/client_golang` (metrics on `/metrics`). Logging uses the standard `log/slog`.
 
-**Check:** every break was diagnosed from logs and metrics alone, and a p50/p99 latency is recorded.
+**Check:** every breakage was diagnosed from logs and metrics alone, and a p50/p99 latency is recorded.
 
 ## References
 
