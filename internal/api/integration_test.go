@@ -51,7 +51,7 @@ func setup(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	server := httptest.NewServer(api.NewRouter(api.NewHandler(db, db), verifier, db))
+	server := httptest.NewServer(api.NewRouter(api.NewHandler(db, db, db), verifier, db, db))
 	t.Cleanup(func() { server.Close(); db.Close() })
 
 	return &env{

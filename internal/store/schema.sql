@@ -10,7 +10,8 @@ create table if not exists organizations (
 
 insert into organizations (id, name, client_id, bm_quota, vm_quota) values
     ('0b4f3c1e-6a2d-4e8b-9f10-1a2b3c4d5e01', 'Orange Org', 'orange-org', 2, 3),
-    ('0b4f3c1e-6a2d-4e8b-9f10-1a2b3c4d5e02', 'Lemon Labs', 'lemon-labs', 2, 3)
+    ('0b4f3c1e-6a2d-4e8b-9f10-1a2b3c4d5e02', 'Lemon Labs', 'lemon-labs', 2, 3),
+    ('0b4f3c1e-6a2d-4e8b-9f10-1a2b3c4d5e03', 'LaunchLayer Agent', 'launchlayer-agent', 1, 1)
 on conflict (id) do nothing;
 
 create table if not exists instances (
@@ -47,3 +48,23 @@ create table if not exists operations (
 );
 
 create index if not exists operations_claim_idx on operations (created_at) where state = 'pending';
+
+create table if not exists plans (
+    id         text primary key,
+    org_id     text not null references organizations(id),
+    request    jsonb not null,
+    expires_at timestamptz not null,
+    created_at timestamptz not null default now()
+);
+
+create table if not exists audit_log (
+    id         text primary key,
+    org_id     text not null,
+    method     text not null,
+    path       text not null,
+    tool       text not null default '',
+    request_id text not null,
+    status     integer not null,
+    body       jsonb,
+    created_at timestamptz not null default now()
+);

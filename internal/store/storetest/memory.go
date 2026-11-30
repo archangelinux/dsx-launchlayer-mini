@@ -15,6 +15,8 @@ type Memory struct {
 	orgs      map[string]store.Organization
 	instances map[string]store.Instance
 	ops       map[string]store.Operation
+	plans     map[string]store.Plan
+	Audit     []store.AuditEntry
 	now       func() time.Time
 }
 
@@ -23,6 +25,7 @@ func NewMemory(orgs ...store.Organization) *Memory {
 		orgs:      map[string]store.Organization{},
 		instances: map[string]store.Instance{},
 		ops:       map[string]store.Operation{},
+		plans:     map[string]store.Plan{},
 		now:       time.Now,
 	}
 	for _, o := range orgs {
@@ -119,6 +122,29 @@ func (m *Memory) ListInstances(_ context.Context, org string) ([]store.Instance,
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
 	return out, nil
+}
+
+func (m *Memory) CheckQuota(_ context.Context, orgID, provType string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	org, ok := m.orgs[orgID]
+	if !ok {
+		return store.ErrNotFound
+	}
+	used := 0
+	for _, in := range m.instances {
+		if in.OrgID == orgID && in.ProvType == provType && in.Status != store.StatusFailed {
+			used++
+		}
+	}
+	quota := org.VMQuota
+	if provType == "bare_metal" {
+		quota = org.BMQuota
+	}
+	if used >= quota {
+		return store.ErrQuotaExceeded
+	}
+	return nil
 }
 
 func (m *Memory) SetInstanceStatus(_ context.Context, id string, status store.Status, reason string) error {
@@ -261,4 +287,30 @@ func (m *Memory) Operation(id string) (store.Operation, bool) {
 	defer m.mu.Unlock()
 	op, ok := m.ops[id]
 	return op, ok
+}
+
+// ---- plans and audit ----
+
+func (m *Memory) CreatePlan(_ context.Context, p store.Plan) (store.Plan, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.plans[p.ID] = p
+	return p, nil
+}
+
+func (m *Memory) GetPlan(_ context.Context, org, id string) (store.Plan, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.plans[id]
+	if !ok || p.OrgID != org || !p.ExpiresAt.After(m.now()) {
+		return store.Plan{}, store.ErrNotFound
+	}
+	return p, nil
+}
+
+func (m *Memory) WriteAudit(_ context.Context, e store.AuditEntry) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.Audit = append(m.Audit, e)
+	return nil
 }

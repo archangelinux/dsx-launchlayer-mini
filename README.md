@@ -37,7 +37,8 @@ Progress is available at `GET /v1/operations/{id}`. Delete and reboot run as ope
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/v1/instances` | Create; returns 202 and an operation |
+| POST | `/v1/plans` | Validate a create request and check quota without creating; returns a plan id valid for five minutes |
+| POST | `/v1/instances` | Create from a request body or a `plan_id`; returns 202 and an operation |
 | GET | `/v1/instances`, `/v1/instances/{id}` | List, get |
 | DELETE | `/v1/instances/{id}` | Delete, as an operation |
 | POST | `/v1/instances/{id}/reboot` | Reboot, as an operation |
@@ -109,9 +110,10 @@ cmd/launchlayer-mcp/        main.go
 internal/api/               handlers, OAuth2 middleware, validation, errors, health
 internal/ops/               engine, steps, backoff
 internal/store/             schema.sql, Postgres connection, one file per table
+internal/store/storetest/   in-memory store shared by the api and ops tests
 internal/clients/nico/      NICo REST client
 internal/clients/kubevirt/  VirtualMachine create, delete, restart, console
-internal/agent/             MCP tools, confirmation tokens
+internal/agent/             API client with client credentials, MCP tools, confirmation tokens, rate limit
 internal/obs/               logging, metrics
 operator/                   Kubebuilder project: LaunchLayerInstance resource and controller
 deploy/                     kind config, Kubernetes manifests
@@ -170,6 +172,7 @@ make run                        # go run ./cmd/launchlayer-mini
 make test                       # unit tests with the race detector
 make integration                # end-to-end tests against Postgres and Keycloak
 make token                      # prints an access token for orange-org
+make mcp                        # builds bin/launchlayer-mcp for claude mcp add
 ```
 
 ### NICo
@@ -235,7 +238,7 @@ Dependencies: `github.com/jackc/pgx/v5` (Postgres driver).
 
 Add authentication so that every request belongs to an organization. Keycloak is an open-source server that issues access tokens; the API only verifies them.
 
-- Start Keycloak (under Running it). In its admin console at `localhost:8180`, create a realm named `launchlayer` and one client per organization (`orange-org`, `lemon-labs`) with client authentication and service accounts enabled, and copy each client secret into `.env`.
+- Start Keycloak (under Running it). In its admin console at `localhost:8180`, create a realm named `launchlayer` and one client per organization (`orange-org`, `lemon-labs`, and `launchlayer-agent` for step 8) with client authentication and service accounts enabled, and copy each client secret into `.env`.
 - Write middleware that verifies the bearer token with Keycloak's public keys and maps the token's client ID to an organization.
 - Scope every query to that organization, and add a per-organization quota for each provision type.
 
@@ -358,7 +361,7 @@ Dependencies: `kubevirt.io/client-go` (typed client for VirtualMachine objects; 
 
 ### 8. MCP server
 
-`launchlayer-mcp` is a separate binary that exposes the API to AI agents as MCP tools over stdio, built with the official Go SDK. It calls the REST API with its own Keycloak client, so an agent passes through the same authentication, quota and validation as a person, and the organization it acts for has a lower quota than a human one.
+`launchlayer-mcp` is a separate binary that exposes the API to AI agents as MCP tools over stdio, built with the official Go SDK. It calls the REST API as the `launchlayer-agent` Keycloak client, so an agent passes through the same authentication, quota and validation as a person, and its organization is seeded with a quota of one bare-metal and one VM instance. The binary holds no database connection; everything it knows comes back from the API.
 
 #### Tools
 
@@ -373,11 +376,13 @@ No tool operates on more than one instance.
 
 #### Guardrails
 
-Every input schema carries descriptions and enumerations so the agent sees the allowed values. Every error names the field and the accepted values. A token bucket from `x/time/rate` limits each client. Every call is written to an `audit_log` table with the organization, tool, arguments, result and request id.
+Every input schema carries descriptions, and the two catalog fields carry enumerations, so the agent sees the allowed values before calling. Every error names the field, the accepted values and what was sent. A token bucket from `x/time/rate` limits the agent to one call per second with bursts of five. Confirmation tokens are single-use, bound to one action on one instance, and expire after five minutes. The plan id doubles as the create's idempotency key, so a plan is executed at most once.
+
+The audit log is written by the API rather than by the MCP binary, since the API is where the data is: a middleware records every mutating request with the organization, method, path, request id, status and body, and the MCP client sends the tool name in an `X-Agent-Tool` header so that each row also says which tool made it. Requests from humans land in the same table with an empty tool.
 
 #### Scenarios
 
-`claude mcp add launchlayer -- ./bin/launchlayer-mcp` connects a real agent. Five scenarios in `docs/scenarios.md` are run against it, each judged by querying the database afterwards rather than by reading the agent's reply.
+`make mcp` builds the binary and `claude mcp add launchlayer -e LAUNCHLAYER_URL=... -e OIDC_ISSUER=... -e LAUNCHLAYER_AGENT_CLIENT_SECRET=... -- $PWD/bin/launchlayer-mcp` connects a real agent, with the full command in `docs/scenarios.md`. Five scenarios there are run against it, each judged by querying the database afterwards rather than by reading the agent's reply.
 
 | prompt | expected outcome |
 |---|---|

@@ -31,6 +31,8 @@ type InstanceStore interface {
 	GetInstance(ctx context.Context, org, id string) (Instance, error)
 	GetInstanceByKey(ctx context.Context, org, key string) (Instance, error)
 	ListInstances(ctx context.Context, org string) ([]Instance, error)
+	// ErrQuotaExceeded when the organization cannot create another instance of this type
+	CheckQuota(ctx context.Context, org, provType string) error
 	SetInstanceStatus(ctx context.Context, id string, status Status, reason string) error
 	// records what NICo assigned during provisioning
 	SetInstanceNICo(ctx context.Context, id, nicoInstanceID, nicoVPCID, ip, consoleURL string) error
@@ -144,6 +146,27 @@ func (p *Postgres) ListInstances(ctx context.Context, org string) ([]Instance, e
 	return out, rows.Err()
 }
 
+func (p *Postgres) CheckQuota(ctx context.Context, org, provType string) error {
+	var bmQuota, vmQuota, used int
+	err := p.pool.QueryRow(ctx, `select o.bm_quota, o.vm_quota,
+		(select count(*) from instances i where i.org_id=o.id and i.prov_type=$2 and i.status <> $3)
+		from organizations o where o.id=$1`, org, provType, StatusFailed).Scan(&bmQuota, &vmQuota, &used)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	quota := vmQuota
+	if provType == "bare_metal" {
+		quota = bmQuota
+	}
+	if used >= quota {
+		return ErrQuotaExceeded
+	}
+	return nil
+}
+
 func (p *Postgres) SetInstanceStatus(ctx context.Context, id string, status Status, reason string) error {
 	_, err := p.pool.Exec(ctx, `update instances set status=$2, status_reason=$3 where id=$1`, id, status, reason)
 	return err
@@ -169,6 +192,6 @@ func (p *Postgres) RemoveInstance(ctx context.Context, id string) error {
 
 // empties the instances and operations tables for integration tests
 func (p *Postgres) TruncateInstances(ctx context.Context) error {
-	_, err := p.pool.Exec(ctx, `truncate instances, operations`)
+	_, err := p.pool.Exec(ctx, `truncate instances, operations, plans, audit_log`)
 	return err
 }

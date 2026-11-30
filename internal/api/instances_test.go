@@ -30,7 +30,7 @@ var testOrgs = []store.Organization{
 
 func newTestRouter() http.Handler {
 	mem := storetest.NewMemory(testOrgs...)
-	return NewRouter(NewHandler(mem, mem), fakeVerifier{}, mem)
+	return NewRouter(NewHandler(mem, mem, mem), fakeVerifier{}, mem, mem)
 }
 
 const validBody = `{"label":"demo","prov_type":"bare_metal","instance_type":"bm-gpu-8x","os_profile":"ubuntu-24.04"}`
@@ -200,5 +200,71 @@ func TestQuota(t *testing.T) {
 	}
 	if rec := do(router, "POST", "/v1/instances", validBody, map[string]string{"Authorization": "Bearer lemon-labs", "Idempotency-Key": "k1"}); rec.Code != 202 {
 		t.Fatalf("lemon create: status = %d, want 202", rec.Code)
+	}
+}
+
+func TestPlanThenCreate(t *testing.T) {
+	router := newTestRouter()
+
+	planned := do(router, "POST", "/v1/plans", validBody, orange(""))
+	if planned.Code != 201 {
+		t.Fatalf("plan: status = %d; body: %s", planned.Code, planned.Body.String())
+	}
+	var plan struct {
+		PlanID string `json:"plan_id"`
+	}
+	json.Unmarshal(planned.Body.Bytes(), &plan)
+	if plan.PlanID == "" {
+		t.Fatal("plan id missing")
+	}
+	if rec := do(router, "GET", "/v1/instances", "", orange("")); !strings.Contains(rec.Body.String(), `"instances":[]`) {
+		t.Fatalf("planning must not create an instance: %s", rec.Body.String())
+	}
+
+	created := do(router, "POST", "/v1/instances", `{"plan_id":"`+plan.PlanID+`"}`, orange(plan.PlanID))
+	if created.Code != 202 {
+		t.Fatalf("create from plan: status = %d; body: %s", created.Code, created.Body.String())
+	}
+	var in store.Instance
+	json.Unmarshal(created.Body.Bytes(), &in)
+	if in.Label != "demo" || in.ProvType != "bare_metal" {
+		t.Fatalf("instance did not take the plan's request: %+v", in)
+	}
+
+	if rec := do(router, "POST", "/v1/instances", `{"plan_id":"nope"}`, orange("k9")); rec.Code != 404 {
+		t.Fatalf("unknown plan: status = %d, want 404", rec.Code)
+	}
+	lemon := map[string]string{"Authorization": "Bearer lemon-labs", "Idempotency-Key": "k1"}
+	if rec := do(router, "POST", "/v1/instances", `{"plan_id":"`+plan.PlanID+`"}`, lemon); rec.Code != 404 {
+		t.Fatalf("another org's plan: status = %d, want 404", rec.Code)
+	}
+}
+
+func TestPlanRejectsOverQuota(t *testing.T) {
+	router := newTestRouter()
+	for _, k := range []string{"k1", "k2"} {
+		do(router, "POST", "/v1/instances", validBody, orange(k))
+	}
+	if rec := do(router, "POST", "/v1/plans", validBody, orange("")); rec.Code != 403 {
+		t.Fatalf("plan at quota: status = %d, want 403", rec.Code)
+	}
+}
+
+func TestAuditRecordsMutations(t *testing.T) {
+	mem := storetest.NewMemory(testOrgs...)
+	router := NewRouter(NewHandler(mem, mem, mem), fakeVerifier{}, mem, mem)
+
+	headers := orange("k1")
+	headers["X-Agent-Tool"] = "create_instance"
+	headers["X-Request-ID"] = "req-7"
+	do(router, "POST", "/v1/instances", validBody, headers)
+	do(router, "GET", "/v1/instances", "", orange(""))
+
+	if len(mem.Audit) != 1 {
+		t.Fatalf("expected one audit row for the POST only, got %d", len(mem.Audit))
+	}
+	e := mem.Audit[0]
+	if e.OrgID != "org-1" || e.Method != "POST" || e.Path != "/v1/instances" || e.Tool != "create_instance" || e.RequestID != "req-7" || e.Status != 202 {
+		t.Fatalf("audit entry %+v", e)
 	}
 }

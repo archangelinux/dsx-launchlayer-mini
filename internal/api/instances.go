@@ -18,10 +18,17 @@ type CreateRequest struct {
 type Handler struct {
 	store store.InstanceStore
 	ops   store.OperationStore
+	plans store.PlanStore
 }
 
-func NewHandler(s store.InstanceStore, ops store.OperationStore) *Handler {
-	return &Handler{store: s, ops: ops}
+func NewHandler(s store.InstanceStore, ops store.OperationStore, plans store.PlanStore) *Handler {
+	return &Handler{store: s, ops: ops, plans: plans}
+}
+
+// a create body is either the request itself or a plan id from POST /v1/plans
+type createBody struct {
+	CreateRequest
+	PlanID string `json:"plan_id"`
 }
 
 // an instance together with the operation that is provisioning or changing it
@@ -31,12 +38,25 @@ type instanceResponse struct {
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
-	var req CreateRequest
+	var body createBody
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&req); err != nil {
+	if err := dec.Decode(&body); err != nil {
 		writeError(w, 400, APIError{Code: "invalid_argument", Message: err.Error()})
 		return
+	}
+	req := body.CreateRequest
+	if body.PlanID != "" {
+		plan, err := h.plans.GetPlan(r.Context(), orgFrom(r), body.PlanID)
+		if errors.Is(err, store.ErrNotFound) {
+			writeError(w, 404, APIError{Code: "not_found", Field: "plan_id", Message: "plan not found or expired; call POST /v1/plans again"})
+			return
+		}
+		if err != nil {
+			writeError(w, 500, APIError{Code: "internal", Message: err.Error()})
+			return
+		}
+		json.Unmarshal(plan.Request, &req)
 	}
 	if e := validate(req); e != nil {
 		writeError(w, 400, *e)

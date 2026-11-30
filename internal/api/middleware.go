@@ -1,8 +1,10 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"strings"
 
@@ -11,7 +13,57 @@ import (
 
 type ctxKey string
 
-const orgKey ctxKey = "org"
+const (
+	orgKey       ctxKey = "org"
+	requestIDKey ctxKey = "request-id"
+)
+
+// reads or creates X-Request-ID, echoes it in the response, and stores it in the context
+func withRequestID(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		id := r.Header.Get("X-Request-ID")
+		if id == "" {
+			id = store.NewID()
+		}
+		w.Header().Set("X-Request-ID", id)
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), requestIDKey, id)))
+	})
+}
+
+func requestIDFrom(r *http.Request) string {
+	id, _ := r.Context().Value(requestIDKey).(string)
+	return id
+}
+
+// captures the status code a handler wrote
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	s.status = code
+	s.ResponseWriter.WriteHeader(code)
+}
+
+// records every mutating request after it completes, with the body it carried
+// runs inside withOrg so the organization is known
+func withAudit(audit store.AuditStore, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			next.ServeHTTP(w, r)
+			return
+		}
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		sw := &statusWriter{ResponseWriter: w, status: 200}
+		next.ServeHTTP(sw, r)
+		audit.WriteAudit(r.Context(), store.AuditEntry{
+			ID: store.NewID(), OrgID: orgFrom(r), Method: r.Method, Path: r.URL.Path,
+			Tool: r.Header.Get("X-Agent-Tool"), RequestID: requestIDFrom(r), Status: sw.status, Body: body,
+		})
+	})
+}
 
 // resolves the Authorization header to an organization, or explains why it cannot
 func authenticate(ctx context.Context, verifier TokenVerifier, orgs store.OrganizationStore, header string) (store.Organization, *APIError) {

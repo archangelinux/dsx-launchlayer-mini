@@ -54,7 +54,7 @@ func main() {
 	if port == "" {
 		port = "8080"
 	}
-	server := &http.Server{Addr: ":" + port, Handler: api.NewRouter(api.NewHandler(db, db), verifier, db)}
+	server := &http.Server{Addr: ":" + port, Handler: api.NewRouter(api.NewHandler(db, db, db), verifier, db, db)}
 	go func() {
 		log.Println("listening on :" + port)
 		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
