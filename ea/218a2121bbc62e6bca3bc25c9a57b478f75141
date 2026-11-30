@@ -1,0 +1,68 @@
+cmd/launchlayer-mini/main.go
+  s_f6ecfe0505b2b4::t_348c45b8c6866c 57
+internal/api/plans.go
+  s_f6ecfe0505b2b4::t_348c45b8c6866c 1-47
+internal/api/integration_test.go
+  s_f6ecfe0505b2b4::t_348c45b8c6866c 54
+cmd/launchlayer-mcp/main.go
+  s_f6ecfe0505b2b4::t_78e195ded7f9d9 3-29
+go.mod
+  s_f6ecfe0505b2b4::t_b6d719f7946e9c 6-14,19-21,24
+internal/store/instances.go
+  s_f6ecfe0505b2b4::t_50cd8e7cdc5044 34-35,149-169,195
+docs/scenarios.md
+  s_f6ecfe0505b2b4::t_78e195ded7f9d9 1-24
+README.md
+  s_f6ecfe0505b2b4::t_c14c585391f78b 40-41,113,116,175,241,364,379-381,385
+internal/store/schema.sql
+  s_f6ecfe0505b2b4::t_50cd8e7cdc5044 13-14,51-70
+internal/store/storetest/memory.go
+  s_f6ecfe0505b2b4::t_50cd8e7cdc5044 18-19,28,127-149,291-316
+internal/agent/tools.go
+  h_e97ec9402955fe 33
+  h_e97ec9402955fe 1-32,34-217
+internal/agent/tools_test.go
+  s_f6ecfe0505b2b4::t_2dde3027d45e0f 1-250
+internal/api/middleware.go
+  s_f6ecfe0505b2b4::t_348c45b8c6866c 4,7,16-66
+internal/api/router.go
+  s_f6ecfe0505b2b4::t_348c45b8c6866c 9,11,19
+.env.example
+  s_f6ecfe0505b2b4::t_78e195ded7f9d9 31-34
+Makefile
+  s_f6ecfe0505b2b4::t_78e195ded7f9d9 7,24-27
+internal/store/audit.go
+  s_f6ecfe0505b2b4::t_50cd8e7cdc5044 1-33
+internal/store/plans.go
+  s_f6ecfe0505b2b4::t_50cd8e7cdc5044 1-43
+internal/api/instances_test.go
+  s_f6ecfe0505b2b4::t_348c45b8c6866c 33,205-270
+internal/api/instances.go
+  s_f6ecfe0505b2b4::t_348c45b8c6866c 21,24-31,41,44,48-59
+  s_f6ecfe0505b2b4::t_38e3c3d4102d4c 60
+go.sum
+  s_f6ecfe0505b2b4::t_002b22b56c122f 4-5,8-13,24,26-29,33-36,41-42,47-48,51-52
+internal/agent/client.go
+  s_f6ecfe0505b2b4::t_8cf753471fd28b 1-190
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "ea218a2121bbc62e6bca3bc25c9a57b478f75141",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_f6ecfe0505b2b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2ee94f70-da69-4ff3-b860-6121eb809278",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
