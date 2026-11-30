@@ -12,9 +12,9 @@ run:
 test:
 	go test -race ./...
 
-# needs Postgres and Keycloak running and secrets in .env
+# needs Postgres, Keycloak and nico-sim running and secrets in .env
 integration:
-	go test -race -count=1 -tags integration ./internal/api/ -run 'Test' -v
+	go test -race -count=1 -tags integration ./... -run 'Test' -v
 
 # Print an access token for the a sample client
 token:

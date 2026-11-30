@@ -21,6 +21,7 @@ type TokenSource interface {
 type Client struct {
 	baseURL string // e.g. http://localhost:18388
 	org     string // NICo org name in the path, e.g. test-org
+	apiName string // path segment after the org: nico for NICo, carbide for nico-sim
 	tokens  TokenSource
 	http    *http.Client
 }
@@ -29,9 +30,18 @@ func New(baseURL, org string, tokens TokenSource) *Client {
 	return &Client{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		org:     org,
+		apiName: "nico",
 		tokens:  tokens,
 		http:    &http.Client{Timeout: 15 * time.Second},
 	}
+}
+
+// nico-sim serves the same API under /v2/org/{org}/carbide/ instead of /nico/
+func (c *Client) WithAPIName(name string) *Client {
+	if name != "" {
+		c.apiName = name
+	}
+	return c
 }
 
 type ctxKey string
@@ -49,7 +59,7 @@ func (c *Client) do(ctx context.Context, method, path string, body, out any) err
 		}
 		buf = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/v2/org/"+c.org+"/nico"+path, buf)
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/v2/org/"+c.org+"/"+c.apiName+path, buf)
 	if err != nil {
 		return err
 	}

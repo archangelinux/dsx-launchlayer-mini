@@ -43,14 +43,23 @@ type CreateVPCRequest struct {
 	NetworkVirtualizationType string `json:"networkVirtualizationType,omitempty"`
 }
 
+// one network attachment; exactly one of the ids is set
+type InterfaceRequest struct {
+	SubnetID    string `json:"subnetId,omitempty"`
+	VPCPrefixID string `json:"vpcPrefixId,omitempty"`
+	VPCID       string `json:"vpcId,omitempty"`
+}
+
+// either Interfaces or AutoNetwork is set; a FLAT VPC on the dev stack takes AutoNetwork, nico-sim needs a subnet
 type CreateInstanceRequest struct {
-	Name              string `json:"name"`
-	TenantID          string `json:"tenantId"`
-	VPCID             string `json:"vpcId"`
-	InstanceTypeID    string `json:"instanceTypeId"`
-	OperatingSystemID string `json:"operatingSystemId"`
-	UserData          string `json:"userData,omitempty"`
-	AutoNetwork       bool   `json:"autoNetwork"`
+	Name              string             `json:"name"`
+	TenantID          string             `json:"tenantId"`
+	VPCID             string             `json:"vpcId"`
+	InstanceTypeID    string             `json:"instanceTypeId"`
+	OperatingSystemID string             `json:"operatingSystemId"`
+	UserData          string             `json:"userData,omitempty"`
+	Interfaces        []InterfaceRequest `json:"interfaces,omitempty"`
+	AutoNetwork       bool               `json:"autoNetwork,omitempty"`
 }
 
 // body of a PATCH /instance/{id} that reboots the machine

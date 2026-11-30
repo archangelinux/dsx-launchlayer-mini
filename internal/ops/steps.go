@@ -22,6 +22,8 @@ type BareMetal interface {
 // ids the dev stack assigned, read from .env
 type Config struct {
 	SiteID           string
+	VPCID            string            // when set, every instance uses this VPC and ensure_vpc creates nothing
+	SubnetID         string            // when set, instances attach to this subnet; otherwise NICo picks with autoNetwork
 	VPCType          string            // NICo networkVirtualizationType, FLAT for the dev stack
 	InstanceTypes    map[string]string // our instance_type -> NICo instanceTypeId
 	OperatingSystems map[string]string // our os_profile -> NICo operatingSystemId
@@ -78,6 +80,10 @@ func (s *Steps) ensureVPC(ctx context.Context, in *store.Instance, env Env) erro
 	if in.NICoVPCID != "" {
 		return nil
 	}
+	if s.Config.VPCID != "" {
+		in.NICoVPCID = s.Config.VPCID
+		return s.Instances.SetInstanceNICo(ctx, in.ID, in.NICoInstanceID, in.NICoVPCID, in.IP, in.ConsoleURL)
+	}
 	vpc, err := s.NICo.EnsureVPC(ctx, nico.CreateVPCRequest{
 		Name: env.Org.ID, SiteID: s.Config.SiteID, NetworkVirtualizationType: s.Config.VPCType,
 	})
@@ -100,10 +106,16 @@ func (s *Steps) createInstance(ctx context.Context, in *store.Instance, env Env)
 	if !ok {
 		return fmt.Errorf("no NICo operating system configured for %q", in.OSProfile)
 	}
-	created, err := s.NICo.CreateInstance(ctx, nico.CreateInstanceRequest{
+	req := nico.CreateInstanceRequest{
 		Name: in.ID, TenantID: env.Org.NICoTenantID, VPCID: in.NICoVPCID,
-		InstanceTypeID: typeID, OperatingSystemID: osID, AutoNetwork: true,
-	})
+		InstanceTypeID: typeID, OperatingSystemID: osID,
+	}
+	if s.Config.SubnetID != "" {
+		req.Interfaces = []nico.InterfaceRequest{{SubnetID: s.Config.SubnetID}}
+	} else {
+		req.AutoNetwork = true
+	}
+	created, err := s.NICo.CreateInstance(ctx, req)
 	if err != nil {
 		return err
 	}

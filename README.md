@@ -117,6 +117,7 @@ internal/agent/             API client with client credentials, MCP tools, confi
 internal/obs/               logging, metrics
 operator/                   Kubebuilder project: LaunchLayerInstance resource and controller
 deploy/                     kind config, Kubernetes manifests
+scripts/                    keycloak-setup.sh
 docs/scenarios.md           agent test scenarios and results
 ```
 
@@ -160,7 +161,7 @@ docker run -d --name pg -p 5432:5432 -e POSTGRES_PASSWORD=dev postgres:16
 docker run -d --name keycloak -p 8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:latest start-dev
 ```
 
-Postgres holds the service's state. Keycloak is the service's OAuth2 issuer: organizations are clients in its `launchlayer` realm, and the admin console at `localhost:8180` (admin / admin) is where the realm and clients are created.
+Postgres holds the service's state. Keycloak is the service's OAuth2 issuer: organizations are clients in its `launchlayer` realm. `scripts/keycloak-setup.sh` creates the realm and the three clients through Keycloak's admin CLI inside the container and prints their secrets for `.env`; the admin console at `localhost:8180` (admin / admin) shows the result. The container keeps the realm only while it exists, so after `docker rm keycloak` the script is rerun and the secrets change.
 
 ### Configuration
 
@@ -177,9 +178,25 @@ make mcp                        # builds bin/launchlayer-mcp for claude mcp add
 
 ### NICo
 
-NICo's dev stack is a DevSpace project in the [infra-controller](https://github.com/dsx-ai-factory/infra-controller) repo. It builds every image inside Docker, including NICo's Rust services, and deploys them with their dependencies (cert-manager, Postgres, Vault, Temporal and a Keycloak of its own) into a kind cluster. Machine-a-Tron supplies mock BMCs and hosts, so machines reach Ready with no servers. The repo's [devspace README](https://github.com/dsx-ai-factory/infra-controller/blob/main/dev/deployment/devspace/README.md) is the authority for these commands.
+The service talks to NICo's REST API, and two things can answer it. The default is nico-sim, which needs no compilation; the full dev stack is the more faithful target and is documented below it, with what it requires and what it adds.
 
-The build needs about 2 GiB of Docker memory per CPU core, so unneeded services stop first and the build's parallelism is capped. The build also derives a version from git tags, which an ordinary clone includes; `git describe --tags` printing a version confirms it.
+#### nico-sim
+
+[nico-sim](https://github.com/dsx-ai-factory/nvke/tree/main/controller/nico-sim) is NVIDIA's NICo-compatible API simulator in the NVKE repo, used to develop NVKE's own NICo provider without hardware. It serves NICo's REST API under `/v2/org/{org}/carbide/` from SQLite, with a mock backend in which instances reach Ready instantly, and it seeds a site, a VPC, instance types and a tenant whose ids are in `.env.example`.
+
+```sh
+cd ~/CODE && git clone --depth 1 --filter=blob:none https://github.com/dsx-ai-factory/nvke
+cd nvke/controller/nico-sim && make build
+NICO_VMS_VM_BACKEND=mock ./bin/nico-sim          # listens on :18080, dashboard at /ui/
+```
+
+Its token is the fixed string `nico-simctl-token` and its org is `novxwn552ssc`; the `NICO_*` block in `.env.example` holds those and the seeded ids. Machines are not modelled, so `GET /machine` returns an empty list.
+
+#### NICo dev stack
+
+The dev stack in the [infra-controller](https://github.com/dsx-ai-factory/infra-controller) repo is NICo itself, compiled and deployed into a kind cluster with its dependencies (cert-manager, Postgres, Vault, Temporal and a Keycloak of its own), with Machine-a-Tron supplying mock BMCs and hosts so that machines reach Ready with no servers. It is the more faithful target: NICo's real status transitions, error bodies with their `retryable` flag, Keycloak-issued tokens under NICo's role model, and the conflict and precondition responses the API specifies, where the simulator returns plausible data. The repo's [devspace README](https://github.com/dsx-ai-factory/infra-controller/blob/main/dev/deployment/devspace/README.md) is the authority for the commands.
+
+It builds every image inside Docker, including NICo's Rust services, and needs about 2 GiB of Docker memory per CPU core; on an 8 GB machine the Rust compile was killed for memory after seven hours even with parallelism capped, so it is a realistic target only with 16 GB or more. The build derives a version from git tags, which an ordinary clone includes.
 
 ```sh
 kind delete cluster --name launch     # recreated when step 7 needs it
@@ -192,9 +209,9 @@ dev/deployment/devspace/bootstrap-prereqs.sh
 LOCAL_DEV_CARGO_JOBS=2 devspace deploy -n nico-system --profile full
 ```
 
-The first deploy compiles everything and takes a long time; it finishes by waiting until the mock machines are Ready, so a clean exit is itself a pass. If Docker is killed during the build, rerun with `LOCAL_DEV_CARGO_JOBS=1`; built images are cached. Later deploys use `devspace deploy --skip-build -n nico-system --profile full`, and `devspace purge -n nico-system` resets the whole stack.
+The first deploy compiles everything and finishes by waiting until the mock machines are Ready, so a clean exit is itself a pass. If Docker is killed during the build, rerun with `LOCAL_DEV_CARGO_JOBS=1`; built images are cached. Later deploys use `devspace deploy --skip-build -n nico-system --profile full`, and `devspace purge -n nico-system` resets the whole stack.
 
-The API is reached through two port-forwards, each in its own terminal, with the dev stack's default credentials: realm `nico-dev`, client `nico-api`, user `admin@example.com`, organization `test-org`.
+The API is reached through two port-forwards, each in its own terminal, with the dev stack's default credentials: realm `nico-dev`, client `nico-api`, user `admin@example.com`, organization `test-org`. The commented block in `.env.example` holds them.
 
 ```sh
 kubectl -n nico-rest port-forward service/nico-rest-api 18388:8388
@@ -207,6 +224,8 @@ TOKEN=$(curl -fsS -X POST http://localhost:18082/realms/nico-dev/protocol/openid
   -d username=admin@example.com -d password=adminpassword | jq -r .access_token)
 curl -fsS http://localhost:18388/v2/org/test-org/nico/machine -H "Authorization: Bearer ${TOKEN}" | jq
 ```
+
+The client in `internal/clients/nico` works against either target; only the `NICO_*` values in `.env` change.
 
 ## Build steps
 
@@ -238,7 +257,7 @@ Dependencies: `github.com/jackc/pgx/v5` (Postgres driver).
 
 Add authentication so that every request belongs to an organization. Keycloak is an open-source server that issues access tokens; the API only verifies them.
 
-- Start Keycloak (under Running it). In its admin console at `localhost:8180`, create a realm named `launchlayer` and one client per organization (`orange-org`, `lemon-labs`, and `launchlayer-agent` for step 8) with client authentication and service accounts enabled, and copy each client secret into `.env`.
+- Start Keycloak (under Running it) and run `scripts/keycloak-setup.sh`, which creates the `launchlayer` realm and one service-account client per organization (`orange-org`, `lemon-labs`, and `launchlayer-agent` for step 8) and prints the secrets to put in `.env`. The same objects can be made by hand in the admin console: a client with client authentication and service accounts enabled, and nothing else.
 - Write middleware that verifies the bearer token with Keycloak's public keys and maps the token's client ID to an organization.
 - Scope every query to that organization, and add a per-organization quota for each provision type.
 
@@ -248,9 +267,9 @@ Dependencies: `github.com/coreos/go-oidc/v3` (validates Keycloak JWTs via its di
 
 ### 4. NICo
 
-Bring up NICo's dev stack as described under Running it, then confirm the simulated machines are available through its REST API. The machine list is also the first look at NICo's API shape, which the client in step 5 mirrors.
+Bring up a NICo API as described under Running it, nico-sim by default, and confirm its seeded site, VPC and instance types are visible through the REST API. Those listings are the first look at NICo's API shape, which the client in step 5 mirrors, and their ids go into `.env`.
 
-**Check:** `GET /v2/org/test-org/nico/machine` lists mock machines in the Ready state.
+**Check:** `GET /site` and `GET /vpc?siteId=...` on the running target return the seeded site and VPC, and `make integration` passes `TestInstanceLifecycle`, which creates an instance, waits for Ready, finds it again by name and deletes it.
 
 ### 5. NICo client
 

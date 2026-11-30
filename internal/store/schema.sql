@@ -4,7 +4,7 @@ create table if not exists organizations (
     client_id  text not null unique,
     bm_quota   integer not null default 2 check (bm_quota >= 0),
     vm_quota   integer not null default 3 check (vm_quota >= 0),
-    nico_tenant_id text not null default '',
+    nico_tenant_id text not null default 'd282929f-49d5-4dec-8d27-21ceb30ade19', -- nico-sim's seeded tenant
     created_at timestamptz not null default now()
 );
 

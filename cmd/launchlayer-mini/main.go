@@ -70,22 +70,30 @@ func main() {
 	<-engineDone
 }
 
+// nico-sim takes a fixed token; the dev stack issues them through its Keycloak
 func nicoClient() *nico.Client {
-	tokens := &nico.KeycloakPasswordSource{
-		TokenURL:     os.Getenv("NICO_TOKEN_URL"),
-		ClientID:     os.Getenv("NICO_CLIENT_ID"),
-		ClientSecret: os.Getenv("NICO_CLIENT_SECRET"),
-		Username:     os.Getenv("NICO_USERNAME"),
-		Password:     os.Getenv("NICO_PASSWORD"),
+	var tokens nico.TokenSource
+	if t := os.Getenv("NICO_STATIC_TOKEN"); t != "" {
+		tokens = nico.StaticToken(t)
+	} else {
+		tokens = &nico.KeycloakPasswordSource{
+			TokenURL:     os.Getenv("NICO_TOKEN_URL"),
+			ClientID:     os.Getenv("NICO_CLIENT_ID"),
+			ClientSecret: os.Getenv("NICO_CLIENT_SECRET"),
+			Username:     os.Getenv("NICO_USERNAME"),
+			Password:     os.Getenv("NICO_PASSWORD"),
+		}
 	}
-	return nico.New(os.Getenv("NICO_URL"), os.Getenv("NICO_ORG"), tokens)
+	return nico.New(os.Getenv("NICO_URL"), os.Getenv("NICO_ORG"), tokens).WithAPIName(os.Getenv("NICO_API_NAME"))
 }
 
 // maps our catalog names to the ids NICo's dev stack assigned, from .env
 func nicoConfig() ops.Config {
 	return ops.Config{
-		SiteID:  os.Getenv("NICO_SITE_ID"),
-		VPCType: os.Getenv("NICO_VPC_TYPE"),
+		SiteID:   os.Getenv("NICO_SITE_ID"),
+		VPCID:    os.Getenv("NICO_VPC_ID"),
+		SubnetID: os.Getenv("NICO_SUBNET_ID"),
+		VPCType:  os.Getenv("NICO_VPC_TYPE"),
 		InstanceTypes: map[string]string{
 			"bm-gpu-8x": os.Getenv("NICO_INSTANCE_TYPE_BM_GPU_8X"),
 		},
