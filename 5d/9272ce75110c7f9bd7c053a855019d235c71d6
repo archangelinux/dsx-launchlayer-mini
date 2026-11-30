@@ -1,0 +1,82 @@
+.env.example
+  s_f6ecfe0505b2b4::t_13e3e03c368f17 13-30
+internal/api/instances.go
+  s_f6ecfe0505b2b4::t_63e77ef0cc99fe 18-21,23-24,27-30,54,64,82,107,109-117,126-130
+internal/store/storetest/memory.go
+  s_f6ecfe0505b2b4::t_1e072c906705a8 1-20,22-264
+  s_f6ecfe0505b2b4::t_1cf77eb4ea5bda 21
+internal/store/ids.go
+  s_f6ecfe0505b2b4::t_6c4a1cd375113d 1-13
+internal/store/operations.go
+  h_e97ec9402955fe 1-10,12,42-44,51,54-55,58,63,93-94,96,98-99,103-104,110-111,117-118,135
+  s_f6ecfe0505b2b4::t_6688649e72973f 11,13-41,45-50,56-57,59-62,64-92,95,97,100-102,105-109,112-116,119-121
+  s_f6ecfe0505b2b4::t_6c4a1cd375113d 52-53,122-134
+README.md
+  h_e97ec9402955fe 274
+  s_f6ecfe0505b2b4::t_8cb5a7cc5a442c 276
+  s_f6ecfe0505b2b4::t_36744621355d76 281,296,331-332,357,361,392,451
+  s_f6ecfe0505b2b4::t_79222e08dc2a12 43
+  s_f6ecfe0505b2b4::t_62c65d64cea0b6 297
+  s_f6ecfe0505b2b4::t_355883b0fae536 269
+  s_f6ecfe0505b2b4::t_af80ec4ab5aba2 271-273,275,278,284-288,290-295,298,300,303-307,310,312-319,322,326,333,337,342,347-351,353,364-372,377,382-388,396,406-410,414,419,421,426-432,437-443
+  s_f6ecfe0505b2b4::t_96f650d537dc46 280,282-283,299,301-302,308-309,311,321,327-330,338-341,343-345,363,374-376,378-381,397-402,404,418,420,422-425,433-436,444-445,447
+  s_f6ecfe0505b2b4::t_07b733fb82ffca 323-325
+  s_f6ecfe0505b2b4::t_2326a4879faff8 289
+  s_f6ecfe0505b2b4::t_c34a9cc0e3531b 277,279,346,373,405
+internal/api/operations.go
+  s_f6ecfe0505b2b4::t_dab27ce117c51c 22-60
+  s_f6ecfe0505b2b4::t_63e77ef0cc99fe 1-21
+cmd/launchlayer-mini/main.go
+  s_f6ecfe0505b2b4::t_95f23ad8c9f354 5,9-12,15-16,21-23,36-52,57-110,112
+internal/store/instances.go
+  s_f6ecfe0505b2b4::t_6c4a1cd375113d 21-24,29-30,34-38,42,47-48,55,58,67,70,78,81,92,95,104-112,114,147-160,170,172
+internal/ops/steps.go
+  h_e97ec9402955fe 1-2,39
+  s_f6ecfe0505b2b4::t_465d956b718bb5 3-38,40-167
+internal/store/schema.sql
+  s_f6ecfe0505b2b4::t_e0ba517a281071 7,26-28,36-49
+  s_f6ecfe0505b2b4::t_6c4a1cd375113d 29
+  h_e97ec9402955fe 33-35
+internal/store/organizations.go
+  s_f6ecfe0505b2b4::t_6c4a1cd375113d 12-19,24,27,31,42-44
+  s_f6ecfe0505b2b4::t_a0a2978530016d 45
+internal/ops/engine.go
+  s_f6ecfe0505b2b4::t_3e28286ccb697d 1-21,24-163
+  s_f6ecfe0505b2b4::t_63e77ef0cc99fe 22-23
+internal/ops/engine_test.go
+  s_f6ecfe0505b2b4::t_3e28286ccb697d 1-11,13-99,101-105,107-216,218-296
+  s_f6ecfe0505b2b4::t_1e072c906705a8 12,100,106
+  s_f6ecfe0505b2b4::t_63e77ef0cc99fe 217
+internal/api/instances_test.go
+  s_f6ecfe0505b2b4::t_63e77ef0cc99fe 26-28,33,146-161,163-169,171-172
+  s_f6ecfe0505b2b4::t_1e072c906705a8 13,32
+internal/api/integration_test.go
+  s_f6ecfe0505b2b4::t_63e77ef0cc99fe 54
+internal/api/router.go
+  s_f6ecfe0505b2b4::t_63e77ef0cc99fe 15-17
+internal/ops/backoff.go
+  s_f6ecfe0505b2b4::t_ede3d8235d764e 1-25
+internal/ops/backoff_test.go
+  s_f6ecfe0505b2b4::t_f82ab84b16db29 1-28
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "5d9272ce75110c7f9bd7c053a855019d235c71d6",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_f6ecfe0505b2b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2ee94f70-da69-4ff3-b860-6121eb809278",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
