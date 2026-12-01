@@ -52,7 +52,11 @@ func setup(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(api.NewRouter(api.NewHandler(db, db, db), verifier, db, db))
-	t.Cleanup(func() { server.Close(); db.Close() })
+	t.Cleanup(func() {
+		server.Close()
+		db.TruncateInstances(context.Background()) // leave nothing for a running engine to provision
+		db.Close()
+	})
 
 	return &env{
 		server: server,
