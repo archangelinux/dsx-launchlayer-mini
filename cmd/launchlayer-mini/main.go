@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/api"
+	"github.com/archangelinux/dsx-launchlayer-mini/internal/clients/kubevirt"
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/clients/nico"
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/ops"
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/store"
@@ -40,7 +41,7 @@ func main() {
 
 	engine := &ops.Engine{
 		Ops: db, Instances: db, Orgs: db,
-		Steps: &ops.Steps{Instances: db, NICo: nicoClient(), Config: nicoConfig()},
+		Steps: &ops.Steps{Instances: db, NICo: nicoClient(), VMs: vmClient(), Config: nicoConfig()},
 		Lease: 60 * time.Second,
 		Poll:  500 * time.Millisecond,
 	}
@@ -87,9 +88,24 @@ func nicoClient() *nico.Client {
 	return nico.New(os.Getenv("NICO_URL"), os.Getenv("NICO_ORG"), tokens).WithAPIName(os.Getenv("NICO_API_NAME"))
 }
 
+// the KubeVirt cluster from KUBECONFIG; without one, vm creates fail with a clear reason
+func vmClient() ops.VirtualMachines {
+	c, err := kubevirt.New(os.Getenv("KUBECONFIG"))
+	if err != nil {
+		log.Printf("kubevirt: no cluster configured (%v); vm instances will fail", err)
+		return nil
+	}
+	return c
+}
+
 // maps our catalog names to the ids NICo's dev stack assigned, from .env
 func nicoConfig() ops.Config {
 	return ops.Config{
+		VMImages: map[string]string{
+			"ubuntu-24.04": envOr("KUBEVIRT_IMAGE_UBUNTU_24_04", "quay.io/containerdisks/ubuntu:24.04"),
+			"cirros":       envOr("KUBEVIRT_IMAGE_CIRROS", "quay.io/kubevirt/cirros-container-disk-demo:v1.10.0"),
+		},
+		VMMemory: map[string]string{"vm-small": "512Mi", "vm-medium": "1Gi"},
 		SiteID:   os.Getenv("NICO_SITE_ID"),
 		VPCID:    os.Getenv("NICO_VPC_ID"),
 		SubnetID: os.Getenv("NICO_SUBNET_ID"),
@@ -118,4 +134,11 @@ func envInt(name string, fallback int) int {
 		n = n*10 + int(c-'0')
 	}
 	return n
+}
+
+func envOr(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
 }

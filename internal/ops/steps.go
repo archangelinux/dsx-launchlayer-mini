@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/archangelinux/dsx-launchlayer-mini/internal/clients/kubevirt"
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/clients/nico"
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/store"
 )
@@ -19,8 +20,19 @@ type BareMetal interface {
 	RebootInstance(ctx context.Context, id string) error
 }
 
+// the KubeVirt operations the vm steps use; *kubevirt.Client satisfies it
+type VirtualMachines interface {
+	EnsureNamespace(ctx context.Context, name string) error
+	CreateVM(ctx context.Context, spec kubevirt.VMSpec) error
+	GetVM(ctx context.Context, namespace, name string) (kubevirt.Status, error)
+	DeleteVM(ctx context.Context, namespace, name string) error
+	RestartVM(ctx context.Context, namespace, name string) error
+}
+
 // ids the dev stack assigned, read from .env
 type Config struct {
+	VMImages         map[string]string // our os_profile -> container disk image
+	VMMemory         map[string]string // our instance_type -> guest memory, e.g. 512Mi
 	SiteID           string
 	VPCID            string            // when set, every instance uses this VPC and ensure_vpc creates nothing
 	SubnetID         string            // when set, instances attach to this subnet; otherwise NICo picks with autoNetwork
@@ -50,11 +62,15 @@ var ErrRetry = errors.New("retryable")
 type Steps struct {
 	Instances store.InstanceStore
 	NICo      BareMetal
+	VMs       VirtualMachines // nil when no cluster is configured
 	Config    Config
 }
 
 // the ordered steps for one operation; a delete runs the undo of a create
 func (s *Steps) For(t store.OpType, provType string) []Step {
+	if provType == "vm" {
+		return s.forVM(t)
+	}
 	switch t {
 	case store.OpCreate:
 		return []Step{
@@ -176,4 +192,95 @@ func (s *Steps) reboot(ctx context.Context, in *store.Instance, env Env) error {
 		return fmt.Errorf("instance %s has no NICo instance to reboot", in.ID)
 	}
 	return s.NICo.RebootInstance(ctx, in.NICoInstanceID)
+}
+
+// the vm steps mirror the bare-metal ones, with the namespace in place of the VPC
+func (s *Steps) forVM(t store.OpType) []Step {
+	if s.VMs == nil {
+		if t == store.OpCreate {
+			return []Step{{Name: "create_vm", Run: func(context.Context, *store.Instance, Env) error {
+				return errors.New("vm instances are not available: no Kubernetes cluster with KubeVirt is configured")
+			}}}
+		}
+		return []Step{{Name: "remove_row", Run: s.removeRow}}
+	}
+	switch t {
+	case store.OpCreate:
+		return []Step{
+			{Name: "ensure_namespace", Run: s.ensureNamespace},
+			{Name: "create_vm", Run: s.createVM, Undo: s.deleteVM},
+			{Name: "wait_ready", Run: s.waitVMReady},
+		}
+	case store.OpDelete:
+		return []Step{
+			{Name: "delete_vm", Run: s.deleteVM},
+			{Name: "remove_row", Run: s.removeRow},
+		}
+	case store.OpReboot:
+		return []Step{{Name: "restart", Run: s.restartVM}}
+	}
+	return nil
+}
+
+func (s *Steps) ensureNamespace(ctx context.Context, in *store.Instance, env Env) error {
+	if err := s.Instances.SetInstanceStatus(ctx, in.ID, store.StatusProvisioning, ""); err != nil {
+		return err
+	}
+	return s.VMs.EnsureNamespace(ctx, kubevirt.NamespaceFor(env.Org.ID))
+}
+
+func (s *Steps) createVM(ctx context.Context, in *store.Instance, env Env) error {
+	image, ok := s.Config.VMImages[in.OSProfile]
+	if !ok {
+		return fmt.Errorf("no VM image configured for os_profile %q", in.OSProfile)
+	}
+	memory, ok := s.Config.VMMemory[in.InstanceType]
+	if !ok {
+		return fmt.Errorf("no VM size configured for instance_type %q", in.InstanceType)
+	}
+	return s.VMs.CreateVM(ctx, kubevirt.VMSpec{
+		Namespace: kubevirt.NamespaceFor(env.Org.ID), Name: in.ID, Image: image, Memory: memory,
+	})
+}
+
+// polls until the VM is Ready with an address; the timeout is permanent
+func (s *Steps) waitVMReady(ctx context.Context, in *store.Instance, env Env) error {
+	ns := kubevirt.NamespaceFor(env.Org.ID)
+	deadline := time.Now().Add(s.Config.ReadyTimeout)
+	for {
+		st, err := s.VMs.GetVM(ctx, ns, in.ID)
+		if err != nil {
+			return err
+		}
+		if !st.Exists {
+			return fmt.Errorf("VM %s/%s disappeared while waiting for it", ns, in.ID)
+		}
+		if st.Ready {
+			in.IP = st.IP
+			in.ConsoleURL = "virtctl console -n " + ns + " " + in.ID
+			if err := s.Instances.SetInstanceNICo(ctx, in.ID, in.NICoInstanceID, in.NICoVPCID, in.IP, in.ConsoleURL); err != nil {
+				return err
+			}
+			return s.Instances.SetInstanceStatus(ctx, in.ID, store.StatusReady, "")
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("VM %s/%s not Ready after %s (phase %q)", ns, in.ID, s.Config.ReadyTimeout, st.Phase)
+		}
+		if env.Renew != nil {
+			env.Renew(ctx)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.Config.Poll):
+		}
+	}
+}
+
+func (s *Steps) deleteVM(ctx context.Context, in *store.Instance, env Env) error {
+	return s.VMs.DeleteVM(ctx, kubevirt.NamespaceFor(env.Org.ID), in.ID)
+}
+
+func (s *Steps) restartVM(ctx context.Context, in *store.Instance, env Env) error {
+	return s.VMs.RestartVM(ctx, kubevirt.NamespaceFor(env.Org.ID), in.ID)
 }

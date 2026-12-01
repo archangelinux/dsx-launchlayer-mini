@@ -64,7 +64,7 @@ Instance types: `bm-gpu-8x` for bare metal; `vm-small` and `vm-medium` for VMs.
 | Hardware | Simulated by |
 |---|---|
 | Servers, BMCs and DPUs | NICo's machine-a-tron simulator, which serves mock Redfish BMCs and hosts so that machines reach Ready without real servers |
-| KVM | QEMU software emulation in KubeVirt (`useEmulation: true`), because kind on Apple silicon has no KVM |
+| KVM | nothing on this machine. kind inside Docker Desktop exposes no KVM and KubeVirt's arm64 build will not run a VM without it, so VMs are verified against KubeVirt's fake clientset and a fake backend; the install itself runs and a Linux host with KVM boots them unchanged |
 | Kubernetes nodes | kind, where nodes are Docker containers |
 
 ## How it maps to NVIDIA
@@ -156,6 +156,7 @@ nodes:
 ```
 
 ```sh
+docker network create -d bridge -o com.docker.network.driver.mtu=1500 --subnet 172.18.0.0/16 kind   # before the first cluster; see the KubeVirt step
 kind create cluster --name launch --config deploy/kind.yaml
 docker run -d --name pg -p 5432:5432 -e POSTGRES_PASSWORD=dev postgres:16
 docker run -d --name keycloak -p 8180:8080 -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=admin quay.io/keycloak/keycloak:latest start-dev
@@ -356,11 +357,25 @@ Files: `internal/store/operations.go`; `internal/ops/engine.go`, `steps.go`, `ba
 
 ### 7. KubeVirt and VMs
 
-The `vm` instance type runs on KubeVirt in the `launch` cluster, with software emulation enabled because kind on Apple silicon has no KVM. NICo's cluster is stopped during this step, since the two stacks do not fit in memory together.
+The `vm` instance type runs on KubeVirt in the `launch` cluster. Without a reachable cluster, a `vm` create is accepted by the API and then fails in the engine with the reason that no cluster with KubeVirt is configured, so the gap is visible rather than silent.
+
+On Apple silicon the VMs cannot boot. KubeVirt runs each VM with QEMU, the Quick Emulator, which executes a guest either through KVM, the Kernel-based Virtual Machine feature of the Linux kernel that runs guest instructions directly on the processor, or through TCG, the Tiny Code Generator, which translates them in software and which `useEmulation` permits. The kind node is a container inside Docker Desktop's own virtual machine, which exposes no KVM, and KubeVirt's arm64 build accepts only the `host-passthrough` processor mode, which exists only under KVM; its admission webhook rejects any other model with "host-passthrough is the only model supported on Arm64". The install, the client, the engine steps and their tests all work here, and a VM reaching Ready needs a Linux host with KVM or an x86 machine, where `useEmulation` works as documented.
 
 #### Install
 
 The KubeVirt operator and its `KubeVirt` custom resource are applied from the upstream release and patched with `useEmulation: true`, after which a CirrOS `VirtualMachine` booted by hand with `virtctl` confirms the setup before any code depends on it.
+
+```sh
+V=v1.10.0
+kubectl apply --server-side -f https://github.com/kubevirt/kubevirt/releases/download/$V/kubevirt-operator.yaml
+kubectl wait --for condition=Established crd/kubevirts.kubevirt.io --timeout=3m
+kubectl apply --server-side -f https://github.com/kubevirt/kubevirt/releases/download/$V/kubevirt-cr.yaml
+kubectl -n kubevirt patch kubevirt kubevirt --type merge -p '{"spec":{"configuration":{"developerConfiguration":{"useEmulation":true}}}}'
+kubectl -n kubevirt wait kv kubevirt --for condition=Available --timeout=15m
+kubectl apply -f deploy/vm-cirros.yaml && virtctl start cirros && virtctl console cirros
+```
+
+On Docker Desktop the `kind` Docker network is created with a maximum transmission unit, or MTU, of 65535, the largest packet an interface will send, and kind's node and every pod inherit that value. KubeVirt gives each VM a tap device, a virtual network interface that QEMU reads and writes as the guest's network card, and sets its MTU to match the pod's; a tap device cannot carry 65535, so the first boot fails with `failed to set MTU on tap device`. The network therefore has to exist with the conventional MTU of 1500 before the cluster is created, which the Local services section does by creating it explicitly.
 
 #### Steps
 
@@ -369,14 +384,14 @@ A VM create runs three steps that mirror the bare-metal ones.
 | step | does |
 |---|---|
 | `ensure_namespace` | creates a namespace per organization with a NetworkPolicy that denies traffic from every other namespace, the hypervisor-side counterpart of NICo's VPC isolation |
-| `create_vm` | creates a `VirtualMachine` whose container disk is chosen by `os_profile`, with cloud-init user data from the request |
+| `create_vm` | creates a `VirtualMachine` whose container disk and memory are chosen by `os_profile` and `instance_type` |
 | `wait_ready` | polls the `VirtualMachineInstance` until it is running and has an address |
 
-The undo deletes the `VirtualMachine`, and a reboot uses KubeVirt's restart subresource. The client lives in `internal/clients/kubevirt` behind an interface, so the engine's tests fake it the same way they fake NICo.
+The undo deletes the `VirtualMachine`, and a reboot uses KubeVirt's restart subresource. The namespace is derived from the organization id, so nothing new is stored on the instance; the console endpoint returns the `virtctl console` command for the VM, since a VM's serial console is reached through KubeVirt rather than over SSH. The client lives in `internal/clients/kubevirt` behind an interface, so the engine's tests fake it the same way they fake NICo, and the client's own tests run against KubeVirt's fake clientset. Images come from `.env`: `cirros` boots in seconds under emulation and is the profile for demonstrations, while `ubuntu-24.04` takes minutes.
 
 Dependencies: `kubevirt.io/client-go` (typed client for VirtualMachine objects; brings `k8s.io/client-go` with it).
 
-**Check:** a `vm` instance boots to a login prompt in `virtctl console`, and a connection attempted from another organization's namespace is refused.
+**Check:** a `vm` instance boots to a login prompt in `virtctl console`, and a connection attempted from another organization's namespace is refused. On this machine the check stops at the boot for the reason above. The VM is created in the organization's namespace with its NetworkPolicy and the launcher pod starts, and the client and engine paths are covered by their tests against KubeVirt's fake clientset and a fake VM backend.
 
 ### 8. MCP server
 
