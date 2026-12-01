@@ -1,0 +1,29 @@
+docs/scenarios.md
+  s_f6ecfe0505b2b4::t_0120b5098de584 13,19
+  s_f6ecfe0505b2b4::t_021afdb24c13a2 22-25
+  s_f6ecfe0505b2b4::t_acbde4093db7e7 15-17,27-34
+  s_f6ecfe0505b2b4::t_64863837755ad2 14
+internal/api/integration_test.go
+  s_f6ecfe0505b2b4::t_0120b5098de584 55-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.6",
+  "base_commit_sha": "59283f8c475ad765890176592958e433c183ee23",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_f6ecfe0505b2b4": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2ee94f70-da69-4ff3-b860-6121eb809278",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
