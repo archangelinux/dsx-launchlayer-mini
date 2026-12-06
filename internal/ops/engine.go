@@ -31,13 +31,13 @@ func (e *Engine) Run(ctx context.Context, workers int) {
 	}
 	var wg sync.WaitGroup
 	for i := 0; i < workers; i++ {
-		wg.Add(1)
+		wg.Add(1) //increment counter
 		go func() {
-			defer wg.Done()
+			defer wg.Done() //decrement counter when worker returns
 			e.worker(ctx)
 		}()
 	}
-	wg.Wait()
+	wg.Wait() //blocks until the counter reaches 0 
 }
 
 func (e *Engine) worker(ctx context.Context) {
