@@ -16,6 +16,7 @@ type Memory struct {
 	instances map[string]store.Instance
 	ops       map[string]store.Operation
 	plans     map[string]store.Plan
+	held      map[string]bool // instance ids a WithInstanceLock caller currently holds
 	Audit     []store.AuditEntry
 	now       func() time.Time
 }
@@ -26,6 +27,7 @@ func NewMemory(orgs ...store.Organization) *Memory {
 		instances: map[string]store.Instance{},
 		ops:       map[string]store.Operation{},
 		plans:     map[string]store.Plan{},
+		held:      map[string]bool{},
 		now:       time.Now,
 	}
 	for _, o := range orgs {
@@ -145,6 +147,40 @@ func (m *Memory) used(orgID string, provType store.ProvType, exceptPlan string) 
 	return used
 }
 
+func (m *Memory) ListInstancesInStatus(_ context.Context, statuses ...store.Status) ([]store.Instance, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := []store.Instance{}
+	for _, in := range m.instances {
+		for _, s := range statuses {
+			if in.Status == s {
+				out = append(out, in)
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+// the lock is released when fn returns; fn's own calls take the mutex as usual
+func (m *Memory) WithInstanceLock(ctx context.Context, id string, fn func(context.Context, store.Locked, store.Instance) error) error {
+	m.mu.Lock()
+	in, ok := m.instances[id]
+	if !ok || m.held[id] {
+		m.mu.Unlock()
+		return store.ErrNotFound
+	}
+	m.held[id] = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.held, id)
+		m.mu.Unlock()
+	}()
+	return fn(ctx, m, in)
+}
+
 func (m *Memory) SetInstanceStatus(_ context.Context, id string, status store.Status, reason string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -190,38 +226,17 @@ func (m *Memory) CreateOperation(_ context.Context, op store.Operation) (store.O
 	return op, nil
 }
 
-func (m *Memory) ClaimOperation(_ context.Context, lease time.Duration) (*store.Operation, error) {
+func (m *Memory) ListPendingOperations(_ context.Context, t store.OpType) ([]store.Operation, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var oldest *store.Operation
-	for id := range m.ops {
-		op := m.ops[id]
-		claimable := (op.State == store.OpPending || op.State == store.OpRunning) &&
-			(op.ClaimedUntil == nil || op.ClaimedUntil.Before(m.now()))
-		if claimable && (oldest == nil || op.CreatedAt.Before(oldest.CreatedAt)) {
-			oldest = &op
+	out := []store.Operation{}
+	for _, op := range m.ops {
+		if op.Type == t && op.State == store.OpPending {
+			out = append(out, op)
 		}
 	}
-	if oldest == nil {
-		return nil, nil
-	}
-	until := m.now().Add(lease)
-	oldest.State, oldest.ClaimedUntil, oldest.UpdatedAt = store.OpRunning, &until, m.now()
-	m.ops[oldest.ID] = *oldest
-	return oldest, nil
-}
-
-func (m *Memory) RenewLease(_ context.Context, id string, lease time.Duration) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	op, ok := m.ops[id]
-	if !ok {
-		return store.ErrNotFound
-	}
-	until := m.now().Add(lease)
-	op.ClaimedUntil = &until
-	m.ops[id] = op
-	return nil
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
 }
 
 func (m *Memory) SaveProgress(_ context.Context, id, step string, attempts int, lastErr string) error {
@@ -243,7 +258,7 @@ func (m *Memory) FinishOperation(_ context.Context, id string, state store.OpSta
 	if !ok {
 		return store.ErrNotFound
 	}
-	op.State, op.LastError, op.ClaimedUntil, op.UpdatedAt = state, lastErr, nil, m.now()
+	op.State, op.LastError, op.UpdatedAt = state, lastErr, m.now()
 	m.ops[id] = op
 	return nil
 }

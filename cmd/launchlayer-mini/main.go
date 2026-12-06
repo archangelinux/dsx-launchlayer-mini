@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -19,7 +18,7 @@ import (
 )
 
 func main() {
-	// cancelled by Ctrl-C or SIGTERM; workers finish their current step and the server drains
+	// cancelled by Ctrl-C or SIGTERM; the reconciler finishes its tick and the server drains
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -39,16 +38,11 @@ func main() {
 		log.Fatal(err)
 	}
 
-	engine := &ops.Engine{
-		Ops: db, Instances: db, Orgs: db,
-		Steps: &ops.Steps{Instances: db, NICo: nicoClient(), VMs: vmClient(), Config: nicoConfig()},
-		Lease: 60 * time.Second,
-		Poll:  500 * time.Millisecond,
-	}
-	engineDone := make(chan struct{})
+	reconciler := &ops.Reconciler{Store: db, NICo: nicoClient(), VMs: vmClient(), Config: nicoConfig()}
+	reconcilerDone := make(chan struct{})
 	go func() {
-		engine.Run(ctx, envInt("WORKERS", 4))
-		close(engineDone)
+		reconciler.Run(ctx)
+		close(reconcilerDone)
 	}()
 
 	port := os.Getenv("PORT")
@@ -68,7 +62,7 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	server.Shutdown(shutdownCtx)
-	<-engineDone
+	<-reconcilerDone
 }
 
 // nico-sim takes a fixed token; the dev stack issues them through its Keycloak
@@ -119,21 +113,6 @@ func nicoConfig() ops.Config {
 		Poll:         5 * time.Second,
 		ReadyTimeout: 15 * time.Minute,
 	}
-}
-
-func envInt(name string, fallback int) int {
-	v := strings.TrimSpace(os.Getenv(name))
-	if v == "" {
-		return fallback
-	}
-	n := 0
-	for _, c := range v {
-		if c < '0' || c > '9' {
-			return fallback
-		}
-		n = n*10 + int(c-'0')
-	}
-	return n
 }
 
 func envOr(name, fallback string) string {

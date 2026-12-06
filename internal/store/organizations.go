@@ -46,10 +46,10 @@ func scanOrg(row pgx.Row) (Organization, error) {
 }
 
 func (p *Postgres) GetOrgByClientID(ctx context.Context, clientID string) (Organization, error) {
-	return scanOrg(p.pool.QueryRow(ctx,
+	return scanOrg(p.db.QueryRow(ctx,
 		`select `+orgColumns+` from organizations where client_id=$1`, clientID))
 }
 
 func (p *Postgres) GetOrg(ctx context.Context, id string) (Organization, error) {
-	return scanOrg(p.pool.QueryRow(ctx, `select `+orgColumns+` from organizations where id=$1`, id))
+	return scanOrg(p.db.QueryRow(ctx, `select `+orgColumns+` from organizations where id=$1`, id))
 }

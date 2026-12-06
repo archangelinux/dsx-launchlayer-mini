@@ -42,7 +42,6 @@ create table if not exists operations (
     current_step  text not null default '',
     attempts      integer not null default 0,
     last_error    text not null default '',
-    claimed_until timestamptz,
     created_at    timestamptz not null default now(),
     updated_at    timestamptz not null default now()
 );

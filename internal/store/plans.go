@@ -57,7 +57,7 @@ func (p *Postgres) ReservePlan(ctx context.Context, plan Plan) (Plan, error) {
 
 func (p *Postgres) GetPlan(ctx context.Context, org, id string) (Plan, error) {
 	var plan Plan
-	err := p.pool.QueryRow(ctx, `select id, org_id, request, expires_at from plans
+	err := p.db.QueryRow(ctx, `select id, org_id, request, expires_at from plans
 		where org_id=$1 and id=$2 and expires_at > now()`, org, id).
 		Scan(&plan.ID, &plan.OrgID, &plan.Request, &plan.ExpiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {

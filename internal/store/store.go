@@ -4,10 +4,23 @@ import (
 	"context"
 	_ "embed"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-type Postgres struct{ pool *pgxpool.Pool }
+// the pgx calls every query uses; both *pgxpool.Pool and pgx.Tx satisfy it
+type querier interface {
+	Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error)
+	Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error)
+	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
+}
+
+// db is the pool, or one transaction inside WithInstanceLock
+type Postgres struct {
+	pool *pgxpool.Pool
+	db   querier
+}
 
 // opens a connection pool at startup
 func New(ctx context.Context, url string) (*Postgres, error) {
@@ -18,7 +31,7 @@ func New(ctx context.Context, url string) (*Postgres, error) {
 	if err := pool.Ping(ctx); err != nil {
 		return nil, err
 	}
-	return &Postgres{pool: pool}, nil
+	return &Postgres{pool: pool, db: pool}, nil
 }
 
 func (p *Postgres) Close() { p.pool.Close() }

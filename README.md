@@ -28,10 +28,10 @@ POST /v1/instances {"name": "demo", "type": "bare_metal", "instance_type": "bm-g
 
 1. The OAuth2 bearer token is verified against Keycloak and its client ID identifies the organization, after which the body is validated and the organization's quota is checked.
 2. The instance and an operation record are written to Postgres in one transaction, and the response is `202 Accepted` with the operation ID.
-3. A background worker claims the operation and runs its steps. For `bare_metal`: create the organization's VPC in NICo if missing, create the NICo instance, wait for Ready. For `vm`: create the organization's namespace and NetworkPolicy if missing, create the `VirtualMachine` with `user_data` as cloud-init, wait for Ready.
-4. If a step fails permanently, the completed steps are undone in reverse order and the instance is marked Failed with the reason; otherwise it is marked Ready.
+3. The reconciler's next tick sends the create. For `bare_metal`: create the organization's VPC in NICo if missing, then the NICo instance. For `vm`: create the organization's namespace and NetworkPolicy if missing, then the `VirtualMachine` with `user_data` as cloud-init. The instance is marked Provisioning.
+4. Every following tick reads the instance's state from the provider. Ready records the IP and marks the instance Ready; Error, or the readiness timeout, releases what was created and marks it Failed with the reason.
 
-Progress is available at `GET /v1/operations/{id}`. Delete and reboot run as operations too. The reconciler described at the end of step 6 replaces the wait for Ready inside the worker with a loop that reads NICo's state on a timer.
+Progress is available at `GET /v1/operations/{id}`. Delete and reboot run as operations too.
 
 ## API
 
@@ -51,7 +51,7 @@ Instance types: `bm-gpu-8x` for bare metal; `vm-small` and `vm-medium` for VMs.
 
 | Component | Role |
 |---|---|
-| `launchlayer-mini` | The service: REST API, OAuth2 middleware, validation, operations engine |
+| `launchlayer-mini` | The service: REST API, OAuth2 middleware, validation, reconciler |
 | `launchlayer-mcp` | MCP server exposing the same API to AI agents, with guardrails |
 | `operator` | A controller modelled on CAPLL: a `LaunchLayerInstance` resource whose controller calls the REST API, the way NVKE consumes LaunchLayer |
 | Keycloak | This service's OAuth2 issuer, separate from NICo's own |
@@ -93,11 +93,11 @@ The power and cooling agents in NVIDIA's demos are built by partners such as Pha
 
 ## Design notes
 
-- Every step and every undo is safe to run twice, because delivery is at-least-once: a crash after a step succeeds but before progress is saved means the step runs again on restart.
+- Every provider call is safe to repeat, because a tick can be cut off by a crash and run again with no record of how far it got: creates look the name up before posting, deletes treat 404 as success, and status writes set absolute values.
 - Idempotency is enforced by a unique index on (organization, idempotency key) in Postgres, which holds across restarts and replicas.
-- Workers claim operations with `SELECT ... FOR UPDATE SKIP LOCKED` and hold a lease, and when a worker dies its lease expires and another worker resumes from the saved step. NICo runs Temporal for the machine workflow itself, while LaunchLayer's work above it is a few short idempotent calls and reconciliation against NICo's reported state, so a Postgres queue is the right size for this layer rather than a stand-in for Temporal. The reconciler subsection of step 6 removes the long-held lease by moving the readiness wait out of the worker.
-- Timeouts and 5xx responses are retried with exponential backoff and jitter, while 4xx responses are treated as permanent and trigger the undo path.
-- If an undo keeps failing, the instance is marked `Flagged` rather than silently dropped.
+- Background work is a reconciler, one goroutine that re-reads every in-flight instance from the provider on a timer, rather than a workflow engine. NICo runs Temporal for the machine workflow itself, and LaunchLayer's work above it is a few short idempotent calls plus reconciliation against NICo's reported state, so a second workflow engine would duplicate the layer below. With several replicas, each row is taken with `SELECT ... FOR UPDATE SKIP LOCKED` for the length of one transaction, so no two act on one instance and nothing has to expire.
+- Retryable provider errors are tried again on the next tick, up to three times, so the tick interval is the backoff; 4xx responses are permanent and release what was created.
+- If a release keeps failing, the instance is marked `Flagged` rather than silently dropped.
 - A request for another organization's instance returns 404, not 403.
 - Agents use the same API, auth and quotas as humans, with additional restrictions: the agent client has a lower quota and a rate limit, a create needs a prior plan that holds its quota slot, a delete or reboot needs a confirmation token, no tool operates in bulk, and every call is written to an audit log with its request ID. In production the Agent Gateway handles authentication, tenant identity and coarse rate limits, while validation, permissions, confirmation and audit stay in the server.
 - NICo and KubeVirt are accessed through Go interfaces, so unit tests can substitute fakes and `httptest` servers that return errors or hang.
@@ -108,7 +108,7 @@ The power and cooling agents in NVIDIA's demos are built by partners such as Pha
 cmd/launchlayer-mini/       main.go, Dockerfile
 cmd/launchlayer-mcp/        main.go
 internal/api/               handlers, OAuth2 middleware, validation, errors, health
-internal/ops/               engine, steps, backoff
+internal/ops/               reconciler, provider steps
 internal/store/             schema.sql, Postgres connection, one file per table
 internal/store/storetest/   in-memory store shared by the api and ops tests
 internal/clients/nico/      NICo REST client
@@ -287,108 +287,83 @@ Dependencies: none; the standard `net/http` client and `net/http/httptest`.
 
 **Check:** tests cover success, a retried `500`, a permanent `400`, a timeout, a delete of an instance that is already gone, and a create that finds an existing instance by name.
 
-### 6. Operations engine and bare metal
+### 6. Reconciler and bare metal
 
-Provisioning a machine takes minutes, while an HTTP request is expected to complete within seconds and is cut off by load balancers and clients that wait longer, so a create is recorded as an operation and carried out in the background. An operation is one unit of work on one instance: a create, a delete or a reboot. Its row in the `operations` table is the durable record of that work.
+Provisioning a machine takes minutes, while an HTTP request is expected to complete within seconds and is cut off by load balancers and clients that wait longer, so a create is recorded and carried out in the background. The record is an operation: one unit of work on one instance, a create, a delete or a reboot, with a row in the `operations` table.
 
 | column | meaning |
 |---|---|
 | `type`, `instance_id` | what to do and to which instance |
-| `current_step` | the progress that has been made by workers so far, so a restart resumes rather than repeats |
-| `state`, `claimed_until` | whether a worker holds it, and until when |
-| `attempts`, `last_error` | how many times the current step has run and why it last failed; the worker stops retrying after three attempts and reports the last error as the failure reason |
+| `state` | `pending` until the work is complete, then `succeeded` or `failed` |
+| `current_step` | the phase the reconciler has reached: `create`, `wait_ready`, `release`, `wait_gone` or `done` |
+| `attempts`, `last_error` | how many times the current phase has hit a retryable error and what the provider last said |
 
 The handler inserts the instance and its operation in one transaction and returns `202` with the operation id. `GET /v1/operations/{id}` reports the state, and the instance's own `status` summarises the outcome.
 
-#### Workers
+#### Reconciler
 
-A fixed number of goroutines execute operations concurrently, and each one repeatedly runs the claim query below to take the next available operation:
+The work itself is done by one goroutine that ticks every five seconds. A tick lists every instance in `Pending`, `Provisioning`, `Ready` or `Deleting`, takes each row in turn, asks the provider, NICo for bare metal and KubeVirt for VMs, what it needs to know, and writes the result. No tick waits for anything: the provider's own workflow carries the machine from accepted to Ready, and the reconciler only reads where it has got to.
 
-```sql
-update operations
-set state = 'running', claimed_until = now() + interval '60 seconds'
-where id = (
-  select id from operations
-  where state in ('pending', 'running') and (claimed_until is null or claimed_until < now())
-  order by created_at
-  limit 1
-  for update skip locked
-)
-returning *
-```
+| status | what a tick does |
+|---|---|
+| `Pending` | ensures the organization's VPC, creates the NICo instance named after the instance id, records both ids, and moves the row to `Provisioning` |
+| `Provisioning` | reads the instance: `Ready` records the IP and console and marks the row `Ready`; `Error` releases the machine and marks it `Failed` with the reason; an instance NICo no longer has is `Failed` without a release; anything else waits, until the row is older than `ReadyTimeout`, which fails and releases it |
+| `Ready` | reads the instance again, so a machine that NICo later reports in `Error` or no longer knows is marked `Failed` on the next tick |
+| `Deleting` | sends the delete, then removes the row once NICo answers 404; while NICo still reports `Terminating` the row stays |
 
-A lease is a claim on an operation that expires at a fixed time, recorded in the row's `claimed_until` column. The query takes the oldest operation that is pending, or running with an expired lease, and leases it for sixty seconds in a single statement. `skip locked` lets several workers, on several replicas, run the query at the same moment and each receive a different row. The expiry is what survives a crash: a dead worker never resets its row, but once its lease expires another worker's claim query picks the operation up and resumes it from `current_step`. A worker still alive on a long step renews its lease before the expiry.
+A reboot is the one imperative command, so pending reboot operations are listed separately and each is sent once per tick until it succeeds or gives up. The VM path runs the same table with a namespace in place of the VPC and `GetVM` in place of `GetInstance`.
 
-#### Retries and undo
+Each row is taken with `select ... for update skip locked` inside a transaction that the reconcile pass holds until its writes commit, so with several API replicas no two act on the same instance in the same tick, and a row another replica holds is skipped rather than waited for. The lock is released by Postgres when the transaction ends or the connection dies, so a crash mid-pass leaves nothing to clean up; the next tick simply reads the provider again.
 
-The worker runs the step named by `current_step` and saves progress after each success. Failures are classified by the NICo client's `IsRetryable`.
+#### Retries, failure and release
 
-- A retryable failure waits for an exponential backoff with jitter, one second doubling to a cap of thirty seconds plus up to a second of random spread, and gives up after three attempts.
-- A permanent failure, or an exhausted retry, runs the undo of every completed step in reverse order, marks the operation failed, and marks the instance `Failed` with the reason.
-- An undo that itself keeps failing marks the instance `Flagged`, since something may remain allocated in NICo that a person must release.
+Provider errors are classified by the NICo client's `IsRetryable`. A retryable error while creating, releasing or rebooting is tried again on the next tick, so the tick interval is the backoff, and gives up after three attempts; a permanent error fails at once. An error while reading an instance's state never fails the instance, because an unreachable provider says nothing about the machine; only the readiness timeout does. A failure releases whatever the provider holds with one idempotent delete, since NICo's workflow has already rolled back its own stages, and marks the instance `Failed` with the reason. A release that itself keeps failing marks the instance `Flagged`, because a machine may remain allocated that a person must look at.
 
-Every step and every undo is safe to run twice, because a crash between a step succeeding and its progress being saved replays it.
-
-#### Steps
-
-A bare-metal create runs three steps in order.
-
-| step | does | records |
-|---|---|---|
-| `ensure_vpc` | creates the organization's VPC in NICo if it is missing | `nico_vpc_id` |
-| `create_instance` | creates the NICo instance, named after the instance id | `nico_instance_id` |
-| `wait_ready` | polls NICo until the instance is `Ready`, or `Error`, which is permanent | `ip` |
-
-A delete runs the undo steps, deleting the NICo instance and then removing the row. A reboot is a single step that sends NICo's `triggerReboot` patch.
+Every provider call is safe to repeat: creates look the name up before posting, deletes treat 404 as success, and every status write sets an absolute value. That is what lets a tick be repeated after a crash with no record of how far the previous one got.
 
 #### Configuration
 
 NICo's org is the account that owns a deployment, which is the provider operating the site; it registers sites, machines, instance types and operating systems, and creates tenants, the customers allowed to consume machines. `launchlayer-mini` is part of the provider's software, so it is configured with the dev stack's single org (`NICO_ORG=test-org`) and one credential, and each of its organizations is a NICo tenant, recorded in the `nico_tenant_id` column. The dev stack's site, instance type and operating system ids come from `.env` as well, where `os_profile` and `instance_type` are mapped to NICo ids.
 
-`main` starts the pool under a context from `signal.NotifyContext`, so an interrupt lets each worker finish its current step and the HTTP server drain before the process exits.
+`main` starts the reconciler under a context from `signal.NotifyContext`, so an interrupt lets the current tick finish and the HTTP server drain before the process exits.
 
 #### Tests
 
-The engine's unit tests run against a fake NICo that fails on demand, covering the retry path, the undo path and the `Flagged` outcome. The integration test covers the crash: an operation is started, the process is killed, and after a restart the operation finishes from its saved step.
+The unit tests run the reconciler one tick at a time against a fake NICo and a fake KubeVirt that fail on demand, covering the create across ticks, retries and their exhaustion, release on `Error`, the `Flagged` outcome, the readiness timeout, drift from `Ready`, delete while `Terminating`, reboot, and a row another holder has. The integration tests cover the row lock on Postgres: a second holder is refused, writes inside the lock commit, and an error rolls them back.
 
-Files: `internal/store/operations.go`; `internal/ops/engine.go`, `steps.go`, `backoff.go`; `internal/api/operations.go`.
+Files: `internal/store/operations.go`, `lock.go`; `internal/ops/reconciler.go`, `steps.go`; `internal/api/operations.go`.
 
-**Check:** after the server is killed mid-operation and restarted, the operation resumes from its saved step and the instance reaches Ready. With NICo forced to fail, every instance ends `Failed` and no NICo instance is left allocated.
+**Check:** the server is killed while an instance is `Provisioning`, and after a restart the next tick reads NICo's state and the instance reaches `Ready` with nothing resumed. With NICo forced to fail, every instance ends `Failed` and no NICo instance is left allocated. A NICo instance forced into `Error` after it was `Ready` is marked `Failed` on the next tick.
 
-#### Reconciler
+#### Why not a workflow engine
 
-The engine above modelled a create as a workflow: a worker claims the operation, runs `ensure_vpc` and `create_instance`, then holds the operation inside `wait_ready` for up to fifteen minutes, renewing its lease while it polls NICo. The redesign in this step keeps the two short calls and removes the wait, because the long-running process it was waiting on belongs to NICo. NICo REST runs Temporal as its "workflow orchestration engine used by NICo REST for multi-step operations (instance provisioning, reboot, release)" ([What is NICo](https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico)), and NICo Flow "persists its tasks in its own PostgreSQL database and runs them through Temporal" ([infra-controller README](https://github.com/dsx-ai-factory/infra-controller)). Power, boot, OS install, network attachment and their retries and rollbacks are orchestrated one layer down, and Temporal's guarantee that a workflow "can run, and keep running, for years, even if the underlying infrastructure fails" ([Temporal workflows](https://docs.temporal.io/workflows)) is already paid for there. A second workflow engine above NICo would orchestrate a process that has an orchestrator, and it would add Temporal's own cluster, namespaces and workers to the layer whose only work is to ask NICo for something and later ask how it went.
+The first version of this step modelled a create as a workflow: a pool of workers claimed operations with a sixty-second lease, ran `ensure_vpc` and `create_instance`, then held the operation inside a `wait_ready` step for up to fifteen minutes, renewing the lease while it polled NICo. The redesign kept the two short calls and removed the wait, because the long-running process it was waiting on belongs to NICo. NICo REST runs Temporal as its "workflow orchestration engine used by NICo REST for multi-step operations (instance provisioning, reboot, release)" ([What is NICo](https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico)), and NICo Flow "persists its tasks in its own PostgreSQL database and runs them through Temporal" ([infra-controller README](https://github.com/dsx-ai-factory/infra-controller)). Power, boot, OS install, network attachment and their retries and rollbacks are orchestrated one layer down, and Temporal's guarantee that a workflow "can run, and keep running, for years, even if the underlying infrastructure fails" ([Temporal workflows](https://docs.temporal.io/workflows)) is already paid for there. A second workflow engine above NICo would orchestrate a process that has an orchestrator, and it would add Temporal's own cluster, namespaces and workers to the layer whose only work is to ask NICo for something and later ask how it went.
 
-What LaunchLayer owns is tenancy, quota, the catalog mapping and the record of what each tenant asked for, together with reflecting NICo's state back to callers. Its background work is therefore reconciliation in the sense Kubernetes gives the word, "control loops that watch the state of your cluster, then make or request changes where needed", each trying "to move the current cluster state closer to the desired state" ([Kubernetes controllers](https://kubernetes.io/docs/concepts/architecture/controller/)). The CAPLL-style controller in step 9 is already written that way against this API, so after the change the two layers share one model.
+What LaunchLayer owns is tenancy, quota, the catalog mapping and the record of what each tenant asked for, together with reflecting NICo's state back to callers. Its background work is therefore reconciliation in the sense Kubernetes gives the word, "control loops that watch the state of your cluster, then make or request changes where needed", each trying "to move the current cluster state closer to the desired state" ([Kubernetes controllers](https://kubernetes.io/docs/concepts/architecture/controller/)). The CAPLL-style controller in step 9 is written that way against this API, so the two layers share one model.
 
-**Sources of truth. NICo is the truth about machines, and LaunchLayer is the truth about intent: what each tenant asked for and what their quota allows. LaunchLayer's instance status becomes a continuously refreshed view of NICo rather than something written once at the end of a workflow.** Each layer treats the one below it as authoritative for what actually exists, which is what lets each layer stay small: LaunchLayer never reasons about hardware, and NICo never reasons about tenants' quotas.
+**Sources of truth. NICo is the truth about machines, and LaunchLayer is the truth about intent: what each tenant asked for and what their quota allows. LaunchLayer's instance status is a continuously refreshed view of NICo rather than something written once at the end of a workflow.** Each layer treats the one below it as authoritative for what actually exists, which is what lets each layer stay small: LaunchLayer never reasons about hardware, and NICo never reasons about tenants' quotas.
 
-| today | reconciler |
+| workflow engine (first version) | reconciler (current) |
 |---|---|
 | create: `ensure_vpc`, `create_instance`, `wait_ready` | create: `ensure_vpc`, `create_instance`; the instance sits in `Provisioning` with its `nico_instance_id` recorded |
-| `wait_ready` polls one instance under a lease, renewing it | a reconciler goroutine ticks every few seconds, selects instances in `Provisioning` or `Deleting`, calls `GetInstance` for each, and writes `Ready` with the IP, `Failed` with NICo's reason, or removes the row once NICo answers 404 |
-| retry budget and readiness timeout live in the step | the retry budget covers the two create calls; the readiness timeout is the row's age against `ReadyTimeout`, checked by the reconciler |
-| undo runs completed steps in reverse | undo is one `DeleteInstance` call when NICo reports `Error`, since NICo's workflow has already released the machine internally; `Flagged` remains for a delete NICo keeps refusing |
-| a sixty-second lease with renewal | no stored lease; see below |
-| a worker goroutine is held for the whole provisioning time | one `GetInstance` per in-flight instance per tick |
+| `wait_ready` polls one instance under a lease, renewing it | one goroutine ticks every few seconds and reads every in-flight instance once |
+| retry budget and readiness timeout live in the step | the retry budget covers the short calls; the readiness timeout is the row's age against `ReadyTimeout` |
+| undo runs completed steps in reverse | release is one `DeleteInstance` call, since NICo's workflow has already released the machine internally |
+| a sixty-second lease with renewal | a row lock held for one transaction, released by Postgres on commit or disconnect |
+| a worker goroutine held for the whole provisioning time | one `GetInstance` per in-flight instance per tick |
+| the operation record stops at `done` | a `Ready` instance is still re-read, so drift is noticed |
 
-**Lease.** A lease is a lock with an expiry, and it is needed when the holder may die without releasing it and the work it guards is long. Step 6 needed one because `wait_ready` held an operation for minutes. Once the unit of work is one HTTP call per instance per tick, the database's own row lock is enough: a tick opens a transaction, takes its rows with `select ... for update skip locked`, the same clause the step 6 claim query uses, calls NICo, writes the results and commits. The lock partitions in-flight instances between replicas and is released by Postgres when the transaction ends or the connection dies, so there is no `claimed_until` and nothing to renew. The alternative for several replicas is to run one active reconciler chosen by leader election, which is what Kubernetes does with Lease objects so that "only one instance of a component is running at any given time" ([Kubernetes Leases](https://kubernetes.io/docs/concepts/architecture/leases/)). Row locks are the simpler choice for this project and need no new component; leader election becomes relevant in step 10 if more than one replica is deployed.
+**Lease.** A lease is a lock with an expiry, and it is needed when the holder may die without releasing it and the work it guards is long. The first version needed one because `wait_ready` held an operation for minutes. Once the unit of work is one HTTP call per instance per tick, the database's own row lock is enough, and there is no `claimed_until` and nothing to renew. The alternative for several replicas is to run one active reconciler chosen by leader election, which is what Kubernetes does with Lease objects so that "only one instance of a component is running at any given time" ([Kubernetes Leases](https://kubernetes.io/docs/concepts/architecture/leases/)). Row locks are the simpler choice for this project and need no new component; leader election becomes relevant in step 10 if more than one replica is deployed.
 
-**Polling.** The reconciler polls, and polling is the correct default for a controller rather than a shortcut. Kubernetes' guidance for controller authors is level-triggered: "if an API object appears with a marker value of true, you can't count on having seen it turn from false to true, only that you now observe it being true", and even a watch "suffers from this problem", so informers "periodically resync" by re-reading every object ([writing controllers](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/controllers.md)). A tick that re-reads NICo's state is that resync, and it costs nothing to be down for a while, because the next tick sees whatever state NICo has reached rather than needing to have seen each transition. It also notices drift that a workflow cannot, because a workflow finishes and forgets, while a `Ready` instance that NICo later reports in `Error` is picked up by the next tick for as long as the row exists. An event feed from NICo, were one offered, would lower latency, and the tick would remain as the resync beneath it.
+**Polling.** The reconciler polls, and polling is the correct default for a controller rather than a shortcut. Kubernetes' guidance for controller authors is level-triggered: "if an API object appears with a marker value of true, you can't count on having seen it turn from false to true, only that you now observe it being true", and even a watch "suffers from this problem", so informers "periodically resync" by re-reading every object ([writing controllers](https://github.com/kubernetes/community/blob/master/contributors/devel/sig-api-machinery/controllers.md)). A tick that re-reads NICo's state is that resync, and it costs nothing to be down for a while, because the next tick sees whatever state NICo has reached rather than needing to have seen each transition. It also notices drift that a workflow cannot, because a workflow ends and stops watching, while a `Ready` instance that NICo later reports in `Error` is picked up by the next tick for as long as the row exists. An event feed from NICo, were one offered, would lower latency, and the tick would remain as the resync beneath it.
 
-The cost is one `GetInstance` per in-flight instance per tick. NICo exposes the instance collection as a list, which the client already uses as `GET /instance?name=` to make creates idempotent, so one list call per tenant per tick replaces the per-instance gets once a tenant has many instances in flight; the filter to use is confirmed against the OpenAPI spec when this is built.
-
-**What stays.** The `operations` table remains as the record behind `202 Accepted` and `GET /v1/operations/{id}`, holding the type, state and last error, which the reconciler updates. Its queue semantics, the claim, the lease and `current_step`, go. The NICo and KubeVirt clients are unchanged; `waitVMReady` becomes a `GetVM` call inside the same tick.
-
-Files: `internal/ops/reconciler.go`; `internal/store/instances.go` gains a query for instances by status across organizations.
+The cost is one `GetInstance` per instance per tick. NICo exposes the instance collection as a list, which the client already uses as `GET /instance?name=` to make creates idempotent, so one list call per tenant per tick can replace the per-instance gets once a tenant has many instances; the filter to use is confirmed against the OpenAPI spec when that is built.
 
 **Open questions.**
 
 - Does NICo REST offer any push mechanism for instance state changes, such as webhooks or a streaming watch, or do consumers poll? Polling is level-triggered and tolerates missed events; push is edge-triggered, like an interrupt against polling a device, and lowers latency and request volume at scale but needs consumer registration, authenticated callbacks, delivery retries and ordering, and a consumer still needs a periodic full read as a safety net. The documentation found so far describes no push mechanism, so if LaunchLayer polls NICo, whether that is a deliberate choice is worth knowing.
 - Does NICo REST's instance list filter by tenant or VPC, so a reconciler can refresh a tenant's instances in one call per tick rather than one call per instance?
 - With several API replicas, does LaunchLayer partition reconciliation between them with row locks, run a single elected reconciler, or something else?
-
-**Check (reconciler):** the server is killed while an instance is `Provisioning`, and after a restart the next tick reads NICo's state and the instance reaches `Ready` with no operation resumed. A NICo instance forced into `Error` after it was `Ready` is marked `Failed` on the next tick.
 
 ### 7. KubeVirt and VMs
 
@@ -414,15 +389,15 @@ On Docker Desktop the `kind` Docker network is created with a maximum transmissi
 
 #### Steps
 
-A VM create runs three steps that mirror the bare-metal ones.
+The reconciler runs the same table for a VM as for bare metal, with these provider calls.
 
-| step | does |
+| phase | does |
 |---|---|
-| `ensure_namespace` | creates a namespace per organization with a NetworkPolicy that denies traffic from every other namespace, the hypervisor-side counterpart of NICo's VPC isolation |
-| `create_vm` | creates a `VirtualMachine` whose container disk and memory are chosen by `os_profile` and `instance_type` |
-| `wait_ready` | polls the `VirtualMachineInstance` until it is running and has an address |
+| create | ensures a namespace per organization with a NetworkPolicy that denies traffic from every other namespace, the hypervisor-side counterpart of NICo's VPC isolation, then creates a `VirtualMachine` whose container disk and memory are chosen by `os_profile` and `instance_type` |
+| observe | reads the `VirtualMachine` and its `VirtualMachineInstance`; it is Ready when the VM reports ready and has an address, and gone when the object no longer exists |
+| release | deletes the `VirtualMachine`, which also removes its instance |
 
-The undo deletes the `VirtualMachine`, and a reboot uses KubeVirt's restart subresource. The namespace is derived from the organization id, so nothing new is stored on the instance; the console endpoint returns the `virtctl console` command for the VM, since a VM's serial console is reached through KubeVirt rather than over SSH. The client lives in `internal/clients/kubevirt` behind an interface, so the engine's tests fake it the same way they fake NICo, and the client's own tests run against KubeVirt's fake clientset. Images come from `.env`: `cirros` boots in seconds under emulation and is the profile for demonstrations, while `ubuntu-24.04` takes minutes.
+A reboot uses KubeVirt's restart subresource. The namespace is derived from the organization id, so nothing new is stored on the instance; the console endpoint returns the `virtctl console` command for the VM, since a VM's serial console is reached through KubeVirt rather than over SSH. The client lives in `internal/clients/kubevirt` behind an interface, so the reconciler's tests fake it the same way they fake NICo, and the client's own tests run against KubeVirt's fake clientset. Images come from `.env`: `cirros` boots in seconds under emulation and is the profile for demonstrations, while `ubuntu-24.04` takes minutes.
 
 Dependencies: `kubevirt.io/client-go` (typed client for VirtualMachine objects; brings `k8s.io/client-go` with it).
 
@@ -497,7 +472,7 @@ The service moves into the `launch` cluster through a multi-stage Dockerfile and
 
 #### Observe
 
-Logs are JSON through `log/slog`, and every line carries the request id, organization, instance, operation and step where they apply, so one id traces a request from the handler through the worker to NICo. Prometheus metrics on `/metrics`:
+Logs are JSON through `log/slog`, and every line carries the request id, organization, instance, operation and step where they apply, so one id traces a request from the handler through the reconciler to NICo. Prometheus metrics on `/metrics`:
 
 | metric | labels |
 |---|---|

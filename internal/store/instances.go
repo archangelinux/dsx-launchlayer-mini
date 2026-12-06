@@ -31,6 +31,8 @@ type InstanceStore interface {
 	GetInstance(ctx context.Context, org, id string) (Instance, error)
 	GetInstanceByKey(ctx context.Context, org, key string) (Instance, error)
 	ListInstances(ctx context.Context, org string) ([]Instance, error)
+	// every organization's instances in any of the statuses, oldest first
+	ListInstancesInStatus(ctx context.Context, statuses ...Status) ([]Instance, error)
 	SetInstanceStatus(ctx context.Context, id string, status Status, reason string) error
 	// records what NICo assigned during provisioning
 	SetInstanceNICo(ctx context.Context, id, nicoInstanceID, nicoVPCID, ip, consoleURL string) error
@@ -109,19 +111,30 @@ func (p *Postgres) CreateInstance(ctx context.Context, in Instance) (Instance, O
 }
 
 func (p *Postgres) GetInstance(ctx context.Context, org, id string) (Instance, error) {
-	return scanInstance(p.pool.QueryRow(ctx,
+	return scanInstance(p.db.QueryRow(ctx,
 		`select `+instanceColumns+` from instances where org_id=$1 and id=$2`, org, id))
 }
 
 // called by the create handler after ErrDuplicateKey to return the instance the earlier request created
 func (p *Postgres) GetInstanceByKey(ctx context.Context, org, key string) (Instance, error) {
-	return scanInstance(p.pool.QueryRow(ctx,
+	return scanInstance(p.db.QueryRow(ctx,
 		`select `+instanceColumns+` from instances where org_id=$1 and idempotency_key=$2`, org, key))
 }
 
 func (p *Postgres) ListInstances(ctx context.Context, org string) ([]Instance, error) {
-	rows, err := p.pool.Query(ctx,
-		`select `+instanceColumns+` from instances where org_id=$1 order by created_at`, org)
+	return p.listInstances(ctx, `select `+instanceColumns+` from instances where org_id=$1 order by created_at`, org)
+}
+
+func (p *Postgres) ListInstancesInStatus(ctx context.Context, statuses ...Status) ([]Instance, error) {
+	names := make([]string, len(statuses))
+	for i, s := range statuses {
+		names[i] = string(s)
+	}
+	return p.listInstances(ctx, `select `+instanceColumns+` from instances where status = any($1) order by created_at`, names)
+}
+
+func (p *Postgres) listInstances(ctx context.Context, sql string, args ...any) ([]Instance, error) {
+	rows, err := p.db.Query(ctx, sql, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -139,19 +152,19 @@ func (p *Postgres) ListInstances(ctx context.Context, org string) ([]Instance, e
 }
 
 func (p *Postgres) SetInstanceStatus(ctx context.Context, id string, status Status, reason string) error {
-	_, err := p.pool.Exec(ctx, `update instances set status=$2, status_reason=$3 where id=$1`, id, status, reason)
+	_, err := p.db.Exec(ctx, `update instances set status=$2, status_reason=$3 where id=$1`, id, status, reason)
 	return err
 }
 
 func (p *Postgres) SetInstanceNICo(ctx context.Context, id, nicoInstanceID, nicoVPCID, ip, consoleURL string) error {
-	_, err := p.pool.Exec(ctx, `update instances
+	_, err := p.db.Exec(ctx, `update instances
 		set nico_instance_id=$2, nico_vpc_id=$3, ip=$4, console_url=$5 where id=$1`,
 		id, nicoInstanceID, nicoVPCID, ip, consoleURL)
 	return err
 }
 
 func (p *Postgres) RemoveInstance(ctx context.Context, id string) error {
-	tag, err := p.pool.Exec(ctx, `delete from instances where id=$1`, id)
+	tag, err := p.db.Exec(ctx, `delete from instances where id=$1`, id)
 	if err != nil {
 		return err
 	}
@@ -163,6 +176,6 @@ func (p *Postgres) RemoveInstance(ctx context.Context, id string) error {
 
 // empties the instances and operations tables for integration tests
 func (p *Postgres) TruncateInstances(ctx context.Context) error {
-	_, err := p.pool.Exec(ctx, `truncate instances, operations, plans, audit_log`)
+	_, err := p.db.Exec(ctx, `truncate instances, operations, plans, audit_log`)
 	return err
 }

@@ -26,7 +26,7 @@ func (p *Postgres) WriteAudit(ctx context.Context, e AuditEntry) error {
 	if len(e.Body) > 0 && json.Valid(e.Body) {
 		body = e.Body
 	}
-	_, err := p.pool.Exec(ctx, `insert into audit_log (id, org_id, method, path, tool, request_id, status, body)
+	_, err := p.db.Exec(ctx, `insert into audit_log (id, org_id, method, path, tool, request_id, status, body)
 		values ($1, $2, $3, $4, $5, $6, $7, $8)`,
 		e.ID, e.OrgID, e.Method, e.Path, e.Tool, e.RequestID, e.Status, body)
 	return err

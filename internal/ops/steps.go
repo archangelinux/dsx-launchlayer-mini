@@ -11,7 +11,7 @@ import (
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/store"
 )
 
-// the NICo operations the steps use; *nico.Client satisfies it
+// the NICo operations the reconciler uses; *nico.Client satisfies it
 type BareMetal interface {
 	EnsureVPC(ctx context.Context, req nico.CreateVPCRequest) (nico.VPC, error)
 	CreateInstance(ctx context.Context, req nico.CreateInstanceRequest) (nico.Instance, error)
@@ -20,7 +20,7 @@ type BareMetal interface {
 	RebootInstance(ctx context.Context, id string) error
 }
 
-// the KubeVirt operations the vm steps use; *kubevirt.Client satisfies it
+// the KubeVirt operations the reconciler uses; *kubevirt.Client satisfies it
 type VirtualMachines interface {
 	EnsureNamespace(ctx context.Context, name string) error
 	CreateVM(ctx context.Context, spec kubevirt.VMSpec) error
@@ -34,253 +34,179 @@ type Config struct {
 	VMImages         map[string]string // our os_profile -> container disk image
 	VMMemory         map[string]string // our instance_type -> guest memory, e.g. 512Mi
 	SiteID           string
-	VPCID            string            // when set, every instance uses this VPC and ensure_vpc creates nothing
+	VPCID            string            // when set, every instance uses this VPC and nothing is created
 	SubnetID         string            // when set, instances attach to this subnet; otherwise NICo picks with autoNetwork
 	VPCType          string            // NICo networkVirtualizationType, FLAT for the dev stack
 	InstanceTypes    map[string]string // our instance_type -> NICo instanceTypeId
 	OperatingSystems map[string]string // our os_profile -> NICo operatingSystemId
-	Poll             time.Duration     // how often wait_ready asks NICo
-	ReadyTimeout     time.Duration     // how long wait_ready waits before giving up
+	Poll             time.Duration     // how often the reconciler ticks
+	ReadyTimeout     time.Duration     // how long an instance may stay Provisioning before it fails
 }
 
-// what a step receives besides the instance
-type Env struct {
-	Org   store.Organization
-	Renew func(ctx context.Context) // extends the operation's lease during long waits
-}
-
-type Step struct {
-	Name string
-	Run  func(ctx context.Context, in *store.Instance, env Env) error
-	Undo func(ctx context.Context, in *store.Instance, env Env) error
-}
-
-// marks an error the engine should retry; NICo errors carry their own classification
+// marks an error the reconciler should retry; NICo errors carry their own classification
 var ErrRetry = errors.New("retryable")
 
-// the step bodies and the dependencies they need
-type Steps struct {
-	Instances store.InstanceStore
-	NICo      BareMetal
-	VMs       VirtualMachines // nil when no cluster is configured
-	Config    Config
+func retryable(err error) bool {
+	return nico.IsRetryable(err) || errors.Is(err, ErrRetry)
 }
 
-// the ordered steps for one operation; a delete runs the undo of a create
-func (s *Steps) For(t store.OpType, provType store.ProvType) []Step {
-	if provType == store.VM {
-		return s.forVM(t)
-	}
-	switch t {
-	case store.OpCreate:
-		return []Step{
-			{Name: "ensure_vpc", Run: s.ensureVPC},
-			{Name: "create_instance", Run: s.createInstance, Undo: s.deleteInstance},
-			{Name: "wait_ready", Run: s.waitReady},
+// what one look at the provider says about an instance
+type observation struct {
+	Ready   bool
+	Gone    bool   // the provider no longer has it
+	Failed  string // the provider reports it broken, with the reason
+	IP      string
+	Console string
+}
+
+// the provider calls for one prov_type; the reconcile logic is the same for both
+type backend interface {
+	// idempotent; records provider ids on in as they are assigned, even when it then fails
+	create(ctx context.Context, org store.Organization, in *store.Instance) error
+	observe(ctx context.Context, org store.Organization, in store.Instance) (observation, error)
+	// idempotent; an instance the provider no longer has counts as released
+	release(ctx context.Context, org store.Organization, in store.Instance) error
+	reboot(ctx context.Context, org store.Organization, in store.Instance) error
+}
+
+type bareMetal struct {
+	nico   BareMetal
+	config Config
+}
+
+func (b bareMetal) create(ctx context.Context, org store.Organization, in *store.Instance) error {
+	if in.NICoVPCID == "" {
+		if b.config.VPCID != "" {
+			in.NICoVPCID = b.config.VPCID
+		} else {
+			vpc, err := b.nico.EnsureVPC(ctx, nico.CreateVPCRequest{
+				Name: org.ID, SiteID: b.config.SiteID, NetworkVirtualizationType: b.config.VPCType,
+			})
+			if err != nil {
+				return err
+			}
+			in.NICoVPCID = vpc.ID
 		}
-	case store.OpDelete:
-		return []Step{
-			{Name: "delete_instance", Run: s.deleteInstance},
-			{Name: "remove_row", Run: s.removeRow},
-		}
-	case store.OpReboot:
-		return []Step{{Name: "reboot", Run: s.reboot}}
 	}
-	return nil
-}
-
-func (s *Steps) ensureVPC(ctx context.Context, in *store.Instance, env Env) error {
-	if err := s.Instances.SetInstanceStatus(ctx, in.ID, store.StatusProvisioning, ""); err != nil {
-		return err
-	}
-	if in.NICoVPCID != "" {
-		return nil
-	}
-	if s.Config.VPCID != "" {
-		in.NICoVPCID = s.Config.VPCID
-		return s.Instances.SetInstanceNICo(ctx, in.ID, in.NICoInstanceID, in.NICoVPCID, in.IP, in.ConsoleURL)
-	}
-	vpc, err := s.NICo.EnsureVPC(ctx, nico.CreateVPCRequest{
-		Name: env.Org.ID, SiteID: s.Config.SiteID, NetworkVirtualizationType: s.Config.VPCType,
-	})
-	if err != nil {
-		return err
-	}
-	in.NICoVPCID = vpc.ID
-	return s.Instances.SetInstanceNICo(ctx, in.ID, in.NICoInstanceID, in.NICoVPCID, in.IP, in.ConsoleURL)
-}
-
-func (s *Steps) createInstance(ctx context.Context, in *store.Instance, env Env) error {
 	if in.NICoInstanceID != "" {
 		return nil
 	}
-	typeID, ok := s.Config.InstanceTypes[in.InstanceType]
+	typeID, ok := b.config.InstanceTypes[in.InstanceType]
 	if !ok {
 		return fmt.Errorf("no NICo instance type configured for %q", in.InstanceType)
 	}
-	osID, ok := s.Config.OperatingSystems[in.OSProfile]
+	osID, ok := b.config.OperatingSystems[in.OSProfile]
 	if !ok {
 		return fmt.Errorf("no NICo operating system configured for %q", in.OSProfile)
 	}
 	req := nico.CreateInstanceRequest{
-		Name: in.ID, TenantID: env.Org.NICoTenantID, VPCID: in.NICoVPCID,
+		Name: in.ID, TenantID: org.NICoTenantID, VPCID: in.NICoVPCID,
 		InstanceTypeID: typeID, OperatingSystemID: osID,
 	}
-	if s.Config.SubnetID != "" {
-		req.Interfaces = []nico.InterfaceRequest{{SubnetID: s.Config.SubnetID}}
+	if b.config.SubnetID != "" {
+		req.Interfaces = []nico.InterfaceRequest{{SubnetID: b.config.SubnetID}}
 	} else {
 		req.AutoNetwork = true
 	}
-	created, err := s.NICo.CreateInstance(ctx, req)
+	created, err := b.nico.CreateInstance(ctx, req)
 	if err != nil {
 		return err
 	}
 	in.NICoInstanceID = created.ID
-	return s.Instances.SetInstanceNICo(ctx, in.ID, in.NICoInstanceID, in.NICoVPCID, in.IP, in.ConsoleURL)
-}
-
-// polls NICo until the instance is Ready; Error is permanent, the timeout is permanent
-func (s *Steps) waitReady(ctx context.Context, in *store.Instance, env Env) error {
-	deadline := time.Now().Add(s.Config.ReadyTimeout)
-	for {
-		cur, err := s.NICo.GetInstance(ctx, in.NICoInstanceID)
-		if err != nil {
-			return err
-		}
-		switch cur.Status {
-		case nico.InstanceReady:
-			in.IP, in.ConsoleURL = cur.IP(), cur.SerialConsoleURL
-			if err := s.Instances.SetInstanceNICo(ctx, in.ID, in.NICoInstanceID, in.NICoVPCID, in.IP, in.ConsoleURL); err != nil {
-				return err
-			}
-			return s.Instances.SetInstanceStatus(ctx, in.ID, store.StatusReady, "")
-		case nico.InstanceError:
-			return fmt.Errorf("NICo reported instance %s in Error", in.NICoInstanceID)
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("instance %s not Ready after %s (status %s)", in.NICoInstanceID, s.Config.ReadyTimeout, cur.Status)
-		}
-		if env.Renew != nil {
-			env.Renew(ctx)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(s.Config.Poll):
-		}
-	}
-}
-
-// releases the NICo instance; safe to run twice because NICo answers 404 the second time
-func (s *Steps) deleteInstance(ctx context.Context, in *store.Instance, env Env) error {
-	if in.NICoInstanceID == "" {
-		return nil
-	}
-	return s.NICo.DeleteInstance(ctx, in.NICoInstanceID)
-}
-
-func (s *Steps) removeRow(ctx context.Context, in *store.Instance, env Env) error {
-	err := s.Instances.RemoveInstance(ctx, in.ID)
-	if errors.Is(err, store.ErrNotFound) {
-		return nil
-	}
-	return err
-}
-
-func (s *Steps) reboot(ctx context.Context, in *store.Instance, env Env) error {
-	if in.NICoInstanceID == "" {
-		return fmt.Errorf("instance %s has no NICo instance to reboot", in.ID)
-	}
-	return s.NICo.RebootInstance(ctx, in.NICoInstanceID)
-}
-
-// the vm steps mirror the bare-metal ones, with the namespace in place of the VPC
-func (s *Steps) forVM(t store.OpType) []Step {
-	if s.VMs == nil {
-		if t == store.OpCreate {
-			return []Step{{Name: "create_vm", Run: func(context.Context, *store.Instance, Env) error {
-				return errors.New("vm instances are not available: no Kubernetes cluster with KubeVirt is configured")
-			}}}
-		}
-		return []Step{{Name: "remove_row", Run: s.removeRow}}
-	}
-	switch t {
-	case store.OpCreate:
-		return []Step{
-			{Name: "ensure_namespace", Run: s.ensureNamespace},
-			{Name: "create_vm", Run: s.createVM, Undo: s.deleteVM},
-			{Name: "wait_ready", Run: s.waitVMReady},
-		}
-	case store.OpDelete:
-		return []Step{
-			{Name: "delete_vm", Run: s.deleteVM},
-			{Name: "remove_row", Run: s.removeRow},
-		}
-	case store.OpReboot:
-		return []Step{{Name: "restart", Run: s.restartVM}}
-	}
 	return nil
 }
 
-func (s *Steps) ensureNamespace(ctx context.Context, in *store.Instance, env Env) error {
-	if err := s.Instances.SetInstanceStatus(ctx, in.ID, store.StatusProvisioning, ""); err != nil {
-		return err
+func (b bareMetal) observe(ctx context.Context, _ store.Organization, in store.Instance) (observation, error) {
+	if in.NICoInstanceID == "" {
+		return observation{Gone: true}, nil
 	}
-	return s.VMs.EnsureNamespace(ctx, kubevirt.NamespaceFor(env.Org.ID))
+	cur, err := b.nico.GetInstance(ctx, in.NICoInstanceID)
+	if nico.IsNotFound(err) {
+		return observation{Gone: true}, nil
+	}
+	if err != nil {
+		return observation{}, err
+	}
+	switch cur.Status {
+	case nico.InstanceReady:
+		return observation{Ready: true, IP: cur.IP(), Console: cur.SerialConsoleURL}, nil
+	case nico.InstanceError:
+		return observation{Failed: "NICo reports instance " + in.NICoInstanceID + " in Error"}, nil
+	}
+	return observation{}, nil
 }
 
-func (s *Steps) createVM(ctx context.Context, in *store.Instance, env Env) error {
-	image, ok := s.Config.VMImages[in.OSProfile]
+func (b bareMetal) release(ctx context.Context, _ store.Organization, in store.Instance) error {
+	if in.NICoInstanceID == "" {
+		return nil
+	}
+	return b.nico.DeleteInstance(ctx, in.NICoInstanceID)
+}
+
+func (b bareMetal) reboot(ctx context.Context, _ store.Organization, in store.Instance) error {
+	if in.NICoInstanceID == "" {
+		return fmt.Errorf("instance %s has no NICo instance to reboot", in.ID)
+	}
+	return b.nico.RebootInstance(ctx, in.NICoInstanceID)
+}
+
+// the vm backend mirrors bare metal with the namespace in place of the VPC
+type virtualMachines struct {
+	vms    VirtualMachines
+	config Config
+}
+
+func (v virtualMachines) create(ctx context.Context, org store.Organization, in *store.Instance) error {
+	image, ok := v.config.VMImages[in.OSProfile]
 	if !ok {
 		return fmt.Errorf("no VM image configured for os_profile %q", in.OSProfile)
 	}
-	memory, ok := s.Config.VMMemory[in.InstanceType]
+	memory, ok := v.config.VMMemory[in.InstanceType]
 	if !ok {
 		return fmt.Errorf("no VM size configured for instance_type %q", in.InstanceType)
 	}
-	return s.VMs.CreateVM(ctx, kubevirt.VMSpec{
-		Namespace: kubevirt.NamespaceFor(env.Org.ID), Name: in.ID, Image: image, Memory: memory,
-	})
-}
-
-// polls until the VM is Ready with an address; the timeout is permanent
-func (s *Steps) waitVMReady(ctx context.Context, in *store.Instance, env Env) error {
-	ns := kubevirt.NamespaceFor(env.Org.ID)
-	deadline := time.Now().Add(s.Config.ReadyTimeout)
-	for {
-		st, err := s.VMs.GetVM(ctx, ns, in.ID)
-		if err != nil {
-			return err
-		}
-		if !st.Exists {
-			return fmt.Errorf("VM %s/%s disappeared while waiting for it", ns, in.ID)
-		}
-		if st.Ready {
-			in.IP = st.IP
-			in.ConsoleURL = "virtctl console -n " + ns + " " + in.ID
-			if err := s.Instances.SetInstanceNICo(ctx, in.ID, in.NICoInstanceID, in.NICoVPCID, in.IP, in.ConsoleURL); err != nil {
-				return err
-			}
-			return s.Instances.SetInstanceStatus(ctx, in.ID, store.StatusReady, "")
-		}
-		if time.Now().After(deadline) {
-			return fmt.Errorf("VM %s/%s not Ready after %s (phase %q)", ns, in.ID, s.Config.ReadyTimeout, st.Phase)
-		}
-		if env.Renew != nil {
-			env.Renew(ctx)
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(s.Config.Poll):
-		}
+	ns := kubevirt.NamespaceFor(org.ID)
+	if err := v.vms.EnsureNamespace(ctx, ns); err != nil {
+		return err
 	}
+	return v.vms.CreateVM(ctx, kubevirt.VMSpec{Namespace: ns, Name: in.ID, Image: image, Memory: memory})
 }
 
-func (s *Steps) deleteVM(ctx context.Context, in *store.Instance, env Env) error {
-	return s.VMs.DeleteVM(ctx, kubevirt.NamespaceFor(env.Org.ID), in.ID)
+func (v virtualMachines) observe(ctx context.Context, org store.Organization, in store.Instance) (observation, error) {
+	ns := kubevirt.NamespaceFor(org.ID)
+	st, err := v.vms.GetVM(ctx, ns, in.ID)
+	if err != nil {
+		return observation{}, err
+	}
+	if !st.Exists {
+		return observation{Gone: true}, nil
+	}
+	if st.Ready {
+		return observation{Ready: true, IP: st.IP, Console: "virtctl console -n " + ns + " " + in.ID}, nil
+	}
+	return observation{}, nil
 }
 
-func (s *Steps) restartVM(ctx context.Context, in *store.Instance, env Env) error {
-	return s.VMs.RestartVM(ctx, kubevirt.NamespaceFor(env.Org.ID), in.ID)
+func (v virtualMachines) release(ctx context.Context, org store.Organization, in store.Instance) error {
+	return v.vms.DeleteVM(ctx, kubevirt.NamespaceFor(org.ID), in.ID)
+}
+
+func (v virtualMachines) reboot(ctx context.Context, org store.Organization, in store.Instance) error {
+	return v.vms.RestartVM(ctx, kubevirt.NamespaceFor(org.ID), in.ID)
+}
+
+// stands in for KubeVirt when no cluster is configured: creates fail with the reason, deletes have nothing to release
+type noCluster struct{}
+
+var errNoCluster = errors.New("vm instances are not available: no Kubernetes cluster with KubeVirt is configured")
+
+func (noCluster) create(context.Context, store.Organization, *store.Instance) error {
+	return errNoCluster
+}
+func (noCluster) observe(context.Context, store.Organization, store.Instance) (observation, error) {
+	return observation{Gone: true}, nil
+}
+func (noCluster) release(context.Context, store.Organization, store.Instance) error { return nil }
+func (noCluster) reboot(context.Context, store.Organization, store.Instance) error {
+	return errNoCluster
 }
