@@ -1,0 +1,24 @@
+docs/scenarios.md
+  s_bc62f95d59e715::t_96052ce0fea410 16,32,35-38
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f147e8df0d60769acfeeb89278a086216af7ece2",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_bc62f95d59e715": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b110b0cc-8c34-49f6-aeac-3fc162f78574",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
