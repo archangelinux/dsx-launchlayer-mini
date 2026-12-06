@@ -1,0 +1,67 @@
+internal/store/storetest/memory.go
+  s_bc62f95d59e715::t_533ad323f436a6 86-87,89-90,139-140,142-143,145,292,295-298,300-301
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 81,88,131-132,141,299
+  s_bc62f95d59e715::t_f6d04a0c70ad59 37-43
+internal/api/instances.go
+  s_bc62f95d59e715::t_c5b4724e6a2284 12,14-15
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 13,95
+internal/api/plans.go
+  s_bc62f95d59e715::t_533ad323f436a6 14,28-31
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 33
+internal/store/schema.sql
+  s_bc62f95d59e715::t_533ad323f436a6 53-57,59
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 58
+internal/store/instances.go
+  s_bc62f95d59e715::t_533ad323f436a6 78-79,105-107
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 15,62,83,103-104
+README.md
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 415
+  s_bc62f95d59e715::t_19c4104e1db8e5 40,102,405
+  s_bc62f95d59e715::t_67af387a6e96fd 416
+internal/ops/steps.go
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 70-71
+internal/store/provtype.go
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 1-9
+internal/agent/tools.go
+  s_bc62f95d59e715::t_533ad323f436a6 75
+internal/api/validate.go
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 3-4,6-11,26,34
+internal/store/organizations.go
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 22-31
+internal/api/integration_test.go
+  s_bc62f95d59e715::t_7fc978741f842d 16,198-241,243-246
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 242
+  s_bc62f95d59e715::t_8b39ab12e72006 247
+docs/scenarios.md
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 32
+internal/api/instances_test.go
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 305,310,321
+  s_bc62f95d59e715::t_f6d04a0c70ad59 11,272-304,306-309,311-320,322-344
+internal/store/plans.go
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 17,20,37,45
+  s_bc62f95d59e715::t_533ad323f436a6 13,15-16,18-19,24-25,30-36,38-44,46-55
+internal/store/quota.go
+  s_bc62f95d59e715::t_533ad323f436a6 1-9,12-14,18-21,24-25
+  s_bc62f95d59e715::t_488e3e9fe3c7d7 10-11,15-17,22-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "0fe855d214be768335be6ae3f2aca5ff1f83d4aa",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_bc62f95d59e715": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b110b0cc-8c34-49f6-aeac-3fc162f78574",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
