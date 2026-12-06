@@ -9,10 +9,10 @@ import (
 )
 
 type CreateRequest struct {
-	Label        string `json:"label"`
-	ProvType     string `json:"prov_type"`
-	InstanceType string `json:"instance_type"`
-	OSProfile    string `json:"os_profile"`
+	Label        string         `json:"label"`
+	ProvType     store.ProvType `json:"prov_type"`
+	InstanceType string         `json:"instance_type"`
+	OSProfile    string         `json:"os_profile"`
 }
 
 type Handler struct {
@@ -92,7 +92,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if errors.Is(err, store.ErrQuotaExceeded) {
-		writeError(w, 403, APIError{Code: "quota_exceeded", Message: req.ProvType + " quota reached for this organization"})
+		writeError(w, 403, APIError{Code: "quota_exceeded", Message: string(req.ProvType) + " quota reached for this organization"})
 		return
 	}
 	if err != nil {

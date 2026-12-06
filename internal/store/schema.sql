@@ -50,11 +50,13 @@ create table if not exists operations (
 create index if not exists operations_claim_idx on operations (created_at) where state = 'pending';
 
 create table if not exists plans (
-    id         text primary key,
-    org_id     text not null references organizations(id),
-    request    jsonb not null,
-    expires_at timestamptz not null,
-    created_at timestamptz not null default now()
+    id          text primary key,
+    org_id      text not null references organizations(id),
+    prov_type   text not null default '',
+    request     jsonb not null,
+    expires_at  timestamptz not null,
+    executed_at timestamptz,
+    created_at  timestamptz not null default now()
 );
 
 create table if not exists audit_log (

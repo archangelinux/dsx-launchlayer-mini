@@ -1,10 +1,14 @@
 package api
 
-import "strings"
+import (
+	"strings"
 
-var instanceTypes = map[string][]string{
-	"bare_metal": {"bm-gpu-8x"},
-	"vm":         {"vm-small", "vm-medium"},
+	"github.com/archangelinux/dsx-launchlayer-mini/internal/store"
+)
+
+var instanceTypes = map[store.ProvType][]string{
+	store.BareMetal: {"bm-gpu-8x"},
+	store.VM:        {"vm-small", "vm-medium"},
 }
 
 func validate(req CreateRequest) *APIError {
@@ -19,7 +23,7 @@ func validate(req CreateRequest) *APIError {
 	allowed, ok := instanceTypes[req.ProvType]
 	if !ok {
 		return &APIError{Code: "invalid_argument", Field: "prov_type",
-			Message: "prov_type must be bare_metal or vm; you sent " + req.ProvType}
+			Message: "prov_type must be bare_metal or vm; you sent " + string(req.ProvType)}
 	}
 	for _, t := range allowed {
 		if req.InstanceType == t {
@@ -27,5 +31,5 @@ func validate(req CreateRequest) *APIError {
 		}
 	}
 	return &APIError{Code: "invalid_argument", Field: "instance_type",
-		Message: "instance_type for " + req.ProvType + " must be one of " + strings.Join(allowed, ", ") + "; you sent " + req.InstanceType}
+		Message: "instance_type for " + string(req.ProvType) + " must be one of " + strings.Join(allowed, ", ") + "; you sent " + req.InstanceType}
 }

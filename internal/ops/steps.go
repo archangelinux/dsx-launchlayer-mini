@@ -67,8 +67,8 @@ type Steps struct {
 }
 
 // the ordered steps for one operation; a delete runs the undo of a create
-func (s *Steps) For(t store.OpType, provType string) []Step {
-	if provType == "vm" {
+func (s *Steps) For(t store.OpType, provType store.ProvType) []Step {
+	if provType == store.VM {
 		return s.forVM(t)
 	}
 	switch t {

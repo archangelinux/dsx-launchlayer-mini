@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/store"
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/store/storetest"
@@ -266,5 +267,78 @@ func TestAuditRecordsMutations(t *testing.T) {
 	e := mem.Audit[0]
 	if e.OrgID != "org-1" || e.Method != "POST" || e.Path != "/v1/instances" || e.Tool != "create_instance" || e.RequestID != "req-7" || e.Status != 202 {
 		t.Fatalf("audit entry %+v", e)
+	}
+}
+
+// a plan holds its quota slot until it is executed or expires, so a second plan cannot promise the same slot
+func TestPlanReservesQuota(t *testing.T) {
+	router := newTestRouter()
+	plan := func() string {
+		rec := do(router, "POST", "/v1/plans", validBody, orange(""))
+		if rec.Code != 201 {
+			t.Fatalf("plan: status = %d; body: %s", rec.Code, rec.Body.String())
+		}
+		var p struct {
+			PlanID string `json:"plan_id"`
+		}
+		json.Unmarshal(rec.Body.Bytes(), &p)
+		return p.PlanID
+	}
+	a, b := plan(), plan()
+
+	if rec := do(router, "POST", "/v1/plans", validBody, orange("")); rec.Code != 403 {
+		t.Fatalf("third plan with two plans outstanding: status = %d, want 403", rec.Code)
+	}
+	if rec := do(router, "POST", "/v1/instances", validBody, orange("k1")); rec.Code != 403 {
+		t.Fatalf("direct create while plans hold the quota: status = %d, want 403", rec.Code)
+	}
+	if rec := do(router, "POST", "/v1/instances", `{"plan_id":"`+a+`"}`, orange(a)); rec.Code != 202 {
+		t.Fatalf("create from plan a: status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(router, "POST", "/v1/plans", validBody, orange("")); rec.Code != 403 {
+		t.Fatalf("plan with one instance and one plan outstanding: status = %d, want 403", rec.Code)
+	}
+	if rec := do(router, "POST", "/v1/instances", `{"plan_id":"`+b+`"}`, orange(b)); rec.Code != 202 {
+		t.Fatalf("create from plan b: status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(router, "POST", "/v1/instances", `{"plan_id":"`+a+`"}`, orange(a)); rec.Code != 200 {
+		t.Fatalf("retrying an executed plan: status = %d, want 200", rec.Code)
+	}
+}
+
+// once an instance is created from a plan, the instance is counted and the plan no longer is
+func TestExecutedPlanStopsCounting(t *testing.T) {
+	router := newTestRouter()
+	rec := do(router, "POST", "/v1/plans", validBody, orange(""))
+	var p struct {
+		PlanID string `json:"plan_id"`
+	}
+	json.Unmarshal(rec.Body.Bytes(), &p)
+	if rec := do(router, "POST", "/v1/instances", `{"plan_id":"`+p.PlanID+`"}`, orange(p.PlanID)); rec.Code != 202 {
+		t.Fatalf("create from plan: status = %d", rec.Code)
+	}
+	if rec := do(router, "POST", "/v1/plans", validBody, orange("")); rec.Code != 201 {
+		t.Fatalf("plan after executing the first: status = %d, want 201; body: %s", rec.Code, rec.Body.String())
+	}
+	if rec := do(router, "POST", "/v1/plans", validBody, orange("")); rec.Code != 403 {
+		t.Fatalf("plan beyond quota: status = %d, want 403", rec.Code)
+	}
+}
+
+// an expired plan releases its slot without any cleanup running
+func TestExpiredPlanReleasesQuota(t *testing.T) {
+	mem := storetest.NewMemory(testOrgs...)
+	router := NewRouter(NewHandler(mem, mem, mem), fakeVerifier{}, mem, mem)
+	for i := 0; i < 2; i++ {
+		if rec := do(router, "POST", "/v1/plans", validBody, orange("")); rec.Code != 201 {
+			t.Fatalf("plan %d: status = %d", i+1, rec.Code)
+		}
+	}
+	if rec := do(router, "POST", "/v1/plans", validBody, orange("")); rec.Code != 403 {
+		t.Fatalf("plan at quota: status = %d, want 403", rec.Code)
+	}
+	mem.SetNow(func() time.Time { return time.Now().Add(6 * time.Minute) })
+	if rec := do(router, "POST", "/v1/plans", validBody, orange("")); rec.Code != 201 {
+		t.Fatalf("plan after the others expired: status = %d, want 201; body: %s", rec.Code, rec.Body.String())
 	}
 }

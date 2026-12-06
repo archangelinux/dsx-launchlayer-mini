@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/api"
@@ -192,5 +193,55 @@ func TestQuota(t *testing.T) {
 	}
 	if status, _ := e.do(t, "POST", "/v1/instances", e.lemon, "k1", validBody); status != 202 {
 		t.Fatalf("lemon unaffected by orange's quota: %d want 202", status)
+	}
+}
+
+// plans take quota under the organization lock, so concurrent plans cannot all promise the same slot
+func TestPlanReservesQuota(t *testing.T) {
+	e := setup(t)
+
+	var mu sync.Mutex
+	var plans []string
+	refused := 0
+	var wg sync.WaitGroup
+	for i := 0; i < 5; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			status, body := e.do(t, "POST", "/v1/plans", e.orange, "", validBody)
+			mu.Lock()
+			defer mu.Unlock()
+			switch status {
+			case 201:
+				plans = append(plans, body["plan_id"].(string))
+			case 403:
+				refused++
+			default:
+				t.Errorf("plan: %d %v", status, body)
+			}
+		}()
+	}
+	wg.Wait()
+	if len(plans) != 2 || refused != 3 {
+		t.Fatalf("5 concurrent plans with quota 2: %d accepted, %d refused", len(plans), refused)
+	}
+
+	if status, _ := e.do(t, "POST", "/v1/instances", e.orange, "k1", validBody); status != 403 {
+		t.Fatalf("direct create while plans hold the quota: %d want 403", status)
+	}
+	if status, body := e.do(t, "POST", "/v1/instances", e.orange, plans[0], `{"plan_id":"`+plans[0]+`"}`); status != 202 {
+		t.Fatalf("create from first plan: %d %v", status, body)
+	}
+	if status, _ := e.do(t, "POST", "/v1/plans", e.orange, "", validBody); status != 403 {
+		t.Fatalf("plan with one instance and one plan outstanding: %d want 403", status)
+	}
+	if status, body := e.do(t, "POST", "/v1/instances", e.orange, plans[1], `{"plan_id":"`+plans[1]+`"}`); status != 202 {
+		t.Fatalf("create from second plan: %d %v", status, body)
+	}
+	if status, _ := e.do(t, "POST", "/v1/instances", e.orange, plans[0], `{"plan_id":"`+plans[0]+`"}`); status != 200 {
+		t.Fatalf("retrying an executed plan: %d want 200", status)
+	}
+	if status, _ := e.do(t, "POST", "/v1/plans", e.lemon, "", validBody); status != 201 {
+		t.Fatalf("lemon unaffected by orange's plans: %d want 201", status)
 	}
 }

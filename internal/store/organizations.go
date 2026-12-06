@@ -19,6 +19,16 @@ type Organization struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
+func (o Organization) Quota(t ProvType) int {
+	switch t {
+	case BareMetal:
+		return o.BMQuota
+	case VM:
+		return o.VMQuota
+	}
+	return 0
+}
+
 type OrganizationStore interface {
 	GetOrgByClientID(ctx context.Context, clientID string) (Organization, error)
 	GetOrg(ctx context.Context, id string) (Organization, error)

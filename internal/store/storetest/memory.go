@@ -34,6 +34,13 @@ func NewMemory(orgs ...store.Organization) *Memory {
 	return m
 }
 
+// lets a test move the clock, for lease and plan expiry
+func (m *Memory) SetNow(now func() time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.now = now
+}
+
 // ---- organizations ----
 
 func (m *Memory) GetOrgByClientID(_ context.Context, clientID string) (store.Organization, error) {
@@ -66,24 +73,21 @@ func (m *Memory) CreateInstance(_ context.Context, in store.Instance) (store.Ins
 	if !ok {
 		return store.Instance{}, store.Operation{}, store.ErrNotFound
 	}
-	used := 0
 	for _, existing := range m.instances {
 		if existing.OrgID == in.OrgID && existing.IdempotencyKey == in.IdempotencyKey {
 			return store.Instance{}, store.Operation{}, store.ErrDuplicateKey
 		}
-		if existing.OrgID == in.OrgID && existing.ProvType == in.ProvType && existing.Status != store.StatusFailed {
-			used++
-		}
 	}
-	quota := org.VMQuota
-	if in.ProvType == "bare_metal" {
-		quota = org.BMQuota
-	}
-	if used >= quota {
+	if m.used(in.OrgID, in.ProvType, in.IdempotencyKey) >= org.Quota(in.ProvType) {
 		return store.Instance{}, store.Operation{}, store.ErrQuotaExceeded
 	}
 	in.CreatedAt = m.now()
 	m.instances[in.ID] = in
+	if plan, ok := m.plans[in.IdempotencyKey]; ok && plan.OrgID == in.OrgID {
+		now := m.now()
+		plan.ExecutedAt = &now
+		m.plans[plan.ID] = plan
+	}
 	op := store.Operation{ID: store.NewID(), InstanceID: in.ID, OrgID: in.OrgID, Type: store.OpCreate, State: store.OpPending,
 		CreatedAt: m.now(), UpdatedAt: m.now()}
 	m.ops[op.ID] = op
@@ -124,27 +128,21 @@ func (m *Memory) ListInstances(_ context.Context, org string) ([]store.Instance,
 	return out, nil
 }
 
-func (m *Memory) CheckQuota(_ context.Context, orgID, provType string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	org, ok := m.orgs[orgID]
-	if !ok {
-		return store.ErrNotFound
-	}
+// instances holding capacity plus live plans, excluding the plan being executed; caller holds the lock
+func (m *Memory) used(orgID string, provType store.ProvType, exceptPlan string) int {
 	used := 0
 	for _, in := range m.instances {
 		if in.OrgID == orgID && in.ProvType == provType && in.Status != store.StatusFailed {
 			used++
 		}
 	}
-	quota := org.VMQuota
-	if provType == "bare_metal" {
-		quota = org.BMQuota
+	for _, p := range m.plans {
+		if p.OrgID == orgID && p.ProvType == provType && p.ID != exceptPlan &&
+			p.ExecutedAt == nil && p.ExpiresAt.After(m.now()) {
+			used++
+		}
 	}
-	if used >= quota {
-		return store.ErrQuotaExceeded
-	}
-	return nil
+	return used
 }
 
 func (m *Memory) SetInstanceStatus(_ context.Context, id string, status store.Status, reason string) error {
@@ -291,9 +289,16 @@ func (m *Memory) Operation(id string) (store.Operation, bool) {
 
 // ---- plans and audit ----
 
-func (m *Memory) CreatePlan(_ context.Context, p store.Plan) (store.Plan, error) {
+func (m *Memory) ReservePlan(_ context.Context, p store.Plan) (store.Plan, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	org, ok := m.orgs[p.OrgID]
+	if !ok {
+		return store.Plan{}, store.ErrNotFound
+	}
+	if m.used(p.OrgID, p.ProvType, "") >= org.Quota(p.ProvType) {
+		return store.Plan{}, store.ErrQuotaExceeded
+	}
 	m.plans[p.ID] = p
 	return p, nil
 }

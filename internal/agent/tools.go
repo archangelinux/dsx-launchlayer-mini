@@ -72,7 +72,7 @@ func (t *Tools) Register(server *mcp.Server) {
 	mcp.AddTool(server, &mcp.Tool{Name: "get_operation", Description: "Get the state of a create, delete or reboot operation: its current step, attempts and last error."}, t.getOperation)
 	mcp.AddTool(server, &mcp.Tool{
 		Name:        "plan_instance",
-		Description: "Validate an instance request and check quota without creating anything. Returns a plan_id to pass to create_instance. Always plan before creating.",
+		Description: "Validate an instance request and reserve its quota slot for five minutes without creating anything. Returns a plan_id to pass to create_instance. Always plan before creating; a plan that is never executed releases its slot when it expires.",
 		InputSchema: planSchema(),
 	}, t.planInstance)
 	mcp.AddTool(server, &mcp.Tool{Name: "create_instance", Description: "Create the instance described by a plan_id from plan_instance. Returns the instance and an operation_id to poll with get_operation."}, t.createInstance)

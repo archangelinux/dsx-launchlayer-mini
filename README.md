@@ -37,7 +37,7 @@ Progress is available at `GET /v1/operations/{id}`. Delete and reboot run as ope
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/v1/plans` | Validate a create request and check quota without creating; returns a plan id valid for five minutes |
+| POST | `/v1/plans` | Validate a create request and reserve its quota slot without creating; returns a plan id valid for five minutes |
 | POST | `/v1/instances` | Create from a request body or a `plan_id`; returns 202 and an operation |
 | GET | `/v1/instances`, `/v1/instances/{id}` | List, get |
 | DELETE | `/v1/instances/{id}` | Delete, as an operation |
@@ -99,7 +99,7 @@ The power and cooling agents in NVIDIA's demos are built by partners such as Pha
 - Timeouts and 5xx responses are retried with exponential backoff and jitter, while 4xx responses are treated as permanent and trigger the undo path.
 - If an undo keeps failing, the instance is marked `Flagged` rather than silently dropped.
 - A request for another organization's instance returns 404, not 403.
-- Agents use the same API, auth and quotas as humans, with additional restrictions: the agent client has a lower quota and a rate limit, a create needs a prior plan, a delete or reboot needs a confirmation token, no tool operates in bulk, and every call is written to an audit log with its request ID. In production the Agent Gateway handles authentication, tenant identity and coarse rate limits, while validation, permissions, confirmation and audit stay in the server.
+- Agents use the same API, auth and quotas as humans, with additional restrictions: the agent client has a lower quota and a rate limit, a create needs a prior plan that holds its quota slot, a delete or reboot needs a confirmation token, no tool operates in bulk, and every call is written to an audit log with its request ID. In production the Agent Gateway handles authentication, tenant identity and coarse rate limits, while validation, permissions, confirmation and audit stay in the server.
 - NICo and KubeVirt are accessed through Go interfaces, so unit tests can substitute fakes and `httptest` servers that return errors or hang.
 
 ## Repo layout
@@ -402,7 +402,7 @@ Dependencies: `kubevirt.io/client-go` (typed client for VirtualMachine objects; 
 | tool | rule |
 |---|---|
 | `list_instances`, `get_instance`, `get_operation` | read-only |
-| `plan_instance` | validates a request without creating anything; returns a plan id valid for five minutes |
+| `plan_instance` | validates a request and reserves its quota slot without creating anything; returns a plan id valid for five minutes |
 | `create_instance` | accepts only a plan id, so an agent must plan before it acts |
 | `delete_instance`, `reboot_instance` | return a confirmation token on the first call and act only on a second call that presents it |
 
@@ -411,6 +411,8 @@ No tool operates on more than one instance.
 #### Guardrails
 
 Every input schema carries descriptions, and the two catalog fields carry enumerations, so the agent sees the allowed values before calling. Every error names the field, the accepted values and what was sent. A token bucket from `x/time/rate` limits the agent to one call per second with bursts of five. Confirmation tokens are single-use, bound to one action on one instance, and expire after five minutes. The plan id doubles as the create's idempotency key, so a plan is executed at most once.
+
+A plan does three jobs. As a dry run, it tells the agent whether a request is valid and whether quota is available before anything is allocated, so the agent can show the person what it is about to do. As a binding, it fixes the request that was checked, because `create_instance` accepts only the plan id and the API executes the saved request rather than arguments the model typed a second time. As a reservation, it holds one quota slot of its type: the quota count adds live plans to the instances that hold capacity, and the plan is inserted under the same organization row lock the create uses, so concurrent plans cannot promise one slot twice and a direct create cannot take a slot a plan holds. A plan stays live until an instance is created from it, which sets `executed_at` inside the create transaction, or until `expires_at` passes. No job enforces expiry; every count and lookup compares `expires_at` with the current time, so an expired plan simply stops matching. The cost of the reservation is that a plan nobody executes keeps its slot for the rest of its five minutes, and with the agent organization's quota of one, an abandoned plan blocks the next create for that long.
 
 The audit log is written by the API rather than by the MCP binary, since the API is where the data is: a middleware records every mutating request with the organization, method, path, request id, status and body, and the MCP client sends the tool name in an `X-Agent-Tool` header so that each row also says which tool made it. Requests from humans land in the same table with an empty tool.
 
