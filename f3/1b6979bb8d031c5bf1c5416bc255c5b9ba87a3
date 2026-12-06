@@ -1,0 +1,27 @@
+README.md
+  s_bc62f95d59e715::t_cfdc082b0b704f 34,98,358-392
+  s_bc62f95d59e715::t_a9be1ce3e12899 531,535
+internal/ops/engine.go
+  h_e97ec9402955fe 34,36,40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f31b6979bb8d031c5bf1c5416bc255c5b9ba87a3",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_bc62f95d59e715": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b110b0cc-8c34-49f6-aeac-3fc162f78574",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
