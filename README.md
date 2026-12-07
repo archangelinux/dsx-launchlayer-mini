@@ -1,6 +1,6 @@
 # dsx-launchlayer-mini
 
-A mini implementation of LaunchLayer, the provisioning control plane in NVIDIA DSX OS. It is a multi-tenant Go service that provisions bare-metal machines and VMs for humans over REST and for AI agents over MCP, driving NICo and KubeVirt through durable background operations that roll back when a step fails.
+A mini implementation of LaunchLayer, the provisioning control plane in NVIDIA DSX OS. It is a multi-tenant Go service that provisions bare-metal machines and VMs for humans over REST and for AI agents over MCP, driving NICo and KubeVirt through a reconciler that keeps every instance's record in step with the provider.
 
 > Personal learning project, not affiliated with NVIDIA. LaunchLayer's code is not public, so this project is modelled on NVIDIA's public NVKE, NICo and DSX Exchange documentation as of November 2026.
 
@@ -53,7 +53,7 @@ Instance types: `bm-gpu-8x` for bare metal; `vm-small` and `vm-medium` for VMs.
 |---|---|
 | `launchlayer-mini` | The service: REST API, OAuth2 middleware, validation, reconciler |
 | `launchlayer-mcp` | MCP server exposing the same API to AI agents, with guardrails |
-| `operator` | A controller modelled on CAPLL: a `LaunchLayerInstance` resource whose controller calls the REST API, the way NVKE consumes LaunchLayer |
+| `operator` | A Cluster API infrastructure provider modelled on CAPLL: `LaunchLayerCluster` and `LaunchLayerMachine` resources whose controllers call the REST API, the way NVKE consumes LaunchLayer |
 | Keycloak | This service's OAuth2 issuer, separate from NICo's own |
 | Postgres | Organizations, instances, operations, audit log; also the job queue |
 | NICo | NVIDIA Infra Controller, run unmodified in its local development mode |
@@ -76,6 +76,48 @@ Instance types: `bm-gpu-8x` for bare metal; `vm-small` and `vm-medium` for VMs.
 | Kubernetes clusters built on those machines | NVKE, through the CAPLL controller | the `operator`, as a client |
 | Workloads inside those clusters: GPU scheduling, node health | KAI Scheduler, NVSentinel, Run:ai | out of scope, since these act on clusters that exist only after LaunchLayer has provided the machines |
 
+The diagram follows one request from a tenant who wants a Kubernetes cluster down to the servers that become its nodes. Each row is one layer, read left to right; the thick arrows between rows are the hand-offs from one layer to the next; the numbers match the list that follows. Lines carry no meaning beyond direction. Boxes do: a thick border is built in this project, a dashed border is stood in for by nico-sim, and a plain border is out of scope.
+
+```mermaid
+flowchart TD
+    subgraph ask["Who asks for machines"]
+        direction LR
+        tenant["Tenant<br/>wants a cluster<br/>with N GPU nodes"] -->|"1. nvkectl create cluster<br/>with a cluster YAML"| nvke["NVKE<br/>builds and runs<br/>clusters for tenants"]
+        nvke -->|"2. a Cluster, and a<br/>MachineDeployment per node pool"| capi["Cluster API<br/>one Machine object for each node<br/>the cluster should have, plus the<br/>first-boot instructions that join it"]
+        capi -->|"3. each Machine, with<br/>its join instructions"| capll["CAPLL<br/>gets a machine from<br/>LaunchLayer for each Machine"]
+    end
+    ask ==>|"4. CAPLL: create an instance of this type; the join instructions ride along as first-boot data.<br/>Answered at once; the work continues in the background"| ll
+    subgraph ll["LaunchLayer: rents machines to tenants, with quotas"]
+        direction LR
+        api["REST API<br/>checks the token, the quota<br/>and the request; writes a row"] -->|"5. the instance row"| rec["Reconciler<br/>asks the provider for the machine,<br/>then polls it until Ready<br/>and records the IP"]
+    end
+    ll ==>|"6. reconciler: create the machine, then ask its state every few seconds"| make
+    subgraph make["How a machine is made"]
+        direction LR
+        nico["NICo<br/>bare-metal provisioning"] -->|"7. powers on, installs the OS"| servers["Bare-metal server<br/>8. boots, runs its first-boot instructions,<br/>joins the tenant's cluster as a node"]
+        kv["KubeVirt<br/>VMs inside Kubernetes"] -->|"7. starts"| vms["VM<br/>8. boots, runs its first-boot instructions,<br/>joins the tenant's cluster as a node"]
+    end
+    ll ==>|"9. CAPLL polls LaunchLayer for its instance; Ready with an IP marks the Machine ready"| ask
+    classDef built stroke-width:3px
+    classDef standin stroke-dasharray: 5 5
+    class capll,api,rec,kv built
+    class nico,servers standin
+```
+
+1. The tenant writes a cluster YAML naming the site, the organization, and for each node pool an instance type and a host OS profile, and submits it with `nvkectl create cluster`.
+2. NVKE, the management plane, turns that into Cluster API objects: one `Cluster`, and one `MachineDeployment` per node pool saying how many nodes of what kind.
+3. Cluster API expands each deployment into one `Machine` object for each node the cluster should have. A machine with an operating system is not yet a Kubernetes node: it has to install the kubelet and run `kubeadm join` with a one-time token against the cluster's control plane. Cluster API's bootstrap provider generates those commands for each `Machine` as a small first-boot script and references it from the `Machine`. CAPLL watches `Machine` objects and reads that script.
+4. For each `Machine`, CAPLL calls LaunchLayer's REST API with OAuth2 client credentials: create an instance of the requested type, with the join script as `user_data`, the industry name for text a machine runs on first boot. LaunchLayer checks the token, the organization's quota and the request, writes an instance row, and answers at once with HTTP 202 Accepted and an operation id, the handle for polling progress, rather than holding the connection while the machine is built.
+5. LaunchLayer's reconciler picks up the row.
+6. It asks the provider for the machine, NICo for bare metal or KubeVirt for a VM, then polls the provider on a timer rather than holding a connection, and when the provider reports Ready it records the IP and marks the instance Ready.
+7. The provider does the physical work: NICo powers the server on and installs the operating system through its site controller, or KubeVirt starts the VM.
+8. The machine boots, runs the join script it was given, and registers with the tenant's cluster. The workload cluster is not a separate place; it is these machines once they have joined.
+9. CAPLL, meanwhile, polls LaunchLayer for its instance the same way, and when it is Ready writes the address into the `Machine` and marks it ready, which is all Cluster API needs from a provider.
+
+In this project, `launchlayer-mini` is LaunchLayer, `operator/` is CAPLL with its two resource kinds, and the kind cluster runs KubeVirt and hosts the controller. nico-sim stands in for NICo and the servers. NVKE, Cluster API and the bootstrap provider belong to the layer above and are out of scope, although Cluster API can be installed into the kind cluster to drive the operator the way NVKE would; step 9 never completes, because the stand-in machines never boot.
+
+NVKE is "an open-source Kubernetes management system that an AI factory operator installs to create and run Kubernetes clusters for its customers" ([What is NVKE](https://docs.nvidia.com/nvke/documentation/overview/what-is-nvke)). The operator bootstraps the site and installs the management plane, an administrator configures the infrastructure provider, and the tenant submits the cluster YAML, whose `launchLayer` objects carry `siteID` and `orgID` on the cluster and `instanceType` and `hostOSProfile` on the control plane and each node pool ([site and tenant cluster flow](https://docs.nvidia.com/nvke/documentation/reference/site-and-tenant-cluster-flow), [LaunchLayer provider](https://docs.nvidia.com/nvke/documentation/install-nvke/configure-an-infrastructure-provider-launch-layer)). The management plane itself runs on Postgres and Temporal, and LaunchLayer is one of its infrastructure providers alongside CAPNICo, which drives NICo directly.
+
 NVIDIA's NVKE documentation describes LaunchLayer as an OAuth2-secured API over sites, organizations, VPCs, instance types, host OS profiles and VM profiles, offering both bare-metal and virtualized machines. What runs beneath it is not documented.
 
 | Here | At NVIDIA |
@@ -83,10 +125,10 @@ NVIDIA's NVKE documentation describes LaunchLayer as an OAuth2-secured API over 
 | `launchlayer-mini` | LaunchLayer |
 | organization, instance | organization, machine |
 | `type: bare_metal` or `vm` | bare-metal machine, or a `VIRTUALIZED` VPC with a VM profile |
-| `instance_type`, `os_profile` | instance type, host OS or VM profile |
+| `instance_type`, `os_profile` | `instanceType` and `hostOSProfile` in NVKE's cluster definition; LaunchLayer's own REST field names are not public |
 | Keycloak client per organization | LaunchLayer's OAuth2 clients |
 | NICo | NICo, the same software |
-| `operator` | CAPLL and `LaunchLayerMachine`, which NVKE uses to get machines |
+| `operator` | CAPLL, with the same `LaunchLayerCluster` and `LaunchLayerMachine` kinds, which NVKE uses to get machines |
 | `launchlayer-mcp` | An MCP server behind the DSX Agent Gateway, whose deployment docs configure a target named `launchlayer-mcp` |
 
 The power and cooling agents in NVIDIA's demos are built by partners such as Phaidra, integrate through DSX Exchange, and do not provision machines. The MCP server here serves a different kind of agent, one that operates infrastructure through the same API a person uses.
@@ -115,7 +157,7 @@ internal/clients/nico/      NICo REST client
 internal/clients/kubevirt/  VirtualMachine create, delete, restart, console
 internal/agent/             API client with client credentials, MCP tools, confirmation tokens, rate limit
 internal/obs/               logging, metrics
-operator/                   Kubebuilder project: LaunchLayerInstance resource and controller
+operator/                   Kubebuilder project: LaunchLayerCluster and LaunchLayerMachine resources and controllers
 deploy/                     kind config, Kubernetes manifests
 scripts/                    keycloak-setup.sh
 docs/scenarios.md           agent test scenarios and results
@@ -443,26 +485,63 @@ Dependencies: `github.com/modelcontextprotocol/go-sdk` (MCP server), `golang.org
 **Check:** the five scenarios pass, and every tool call appears in `audit_log` with its request id.
 
 ### 9. CAPLL-style controller
-
+(Cluster API Provider LaunchLayer)
 NVKE obtains machines from LaunchLayer through CAPLL, a Cluster API provider whose controller calls LaunchLayer's REST API. This step builds the same kind of client: a Kubernetes controller that consumes `launchlayer-mini`.
 
-#### Resource
+#### Why
+At this stage, a user can already call LaunchLayer directly. The system currently returns a machine with an OS and an IP. A machine is not a cluster. To turn N machines into a cluster, someone has to install Kubernetes on each machine, generate join tokens, bring up the control plane, register the nodes, and then maintenance for as long as the cluster exists: notice a dead node and replace it, add nodes when the autoscaler asks, rotate every node during an upgrade. The tenant who called LaunchLayer directly would be writing all of that themselves, against LaunchLayer's API, and so would every other tenant.
 
-Kubebuilder scaffolds the `operator/` module and a `LaunchLayerInstance` custom resource. Its spec holds the fields of a create request; its status holds the instance id, operation id, phase and IP.
+Cluster API is that work written once, and it does not know what a LaunchLayer is. It works in terms of Machine objects and expects something to make each Machine represent a real server. CAPLL is the adapter here that does so, and it is deliberately specific, in the same way a device driver is specific to one device so that the operating system above it can stay generic. Writing the small specific piece is the price of reusing the large generic one. The alternative is a platform-specific cluster manager for LaunchLayer, which would be CAPLL plus a rewrite of everything Cluster API already does.
+
+#### Resources
+
+The operator uses the kinds and field names CAPLL has in NVKE's documentation, so that what is built here reads as the real provider with the undocumented middle filled in. Kubebuilder scaffolds the `operator/` module as its own Go module with the domain `cluster.x-k8s.io` and the group `infrastructure`, which is where Cluster API expects infrastructure providers to live, and two kinds at `v1beta1`:
+
+| kind | spec | status |
+|---|---|---|
+| `LaunchLayerCluster` | `siteID`, and `vpcID` or `orgID`, as in NVKE's cluster definition | `ready`, `controlPlaneEndpoint`, and a `VPCReady` condition |
+| `LaunchLayerMachine` | `instanceType`, optional `hostOSProfile`, and `providerID`, which the controller fills in | `ready`, `addresses`, `failureReason` and `failureMessage`, a `MachineProvisioned` condition, plus the instance and operation ids as the controller's own bookkeeping |
+
+The field names are the ones a tenant writes in the cluster spec that `nvkectl create cluster -f cluster.yaml` submits, from NVKE's [LaunchLayer provider page](https://docs.nvidia.com/nvke/documentation/install-nvke/configure-an-infrastructure-provider-launch-layer):
+
+```yaml
+launchLayer:
+  siteID: <LL_SITE_ID>
+  orgID: <LL_ORG_ID>
+controlPlaneConfig:
+  desiredCount: 1
+  launchLayer:
+    instanceType: <CP_INSTANCE_TYPE>
+    hostOSProfile: <HOST_OS_PROFILE>
+nodePools:
+  - name: gpu-workers
+    desiredNodeCount: 2
+    launchLayer:
+      instanceType: <WORKER_INSTANCE_TYPE>
+      hostOSProfile: <HOST_OS_PROFILE>
+```
+
+The `ready`, `addresses`, `providerID`, `failureReason` and `controlPlaneEndpoint` fields are the [Cluster API infrastructure contract](https://cluster-api.sigs.k8s.io/developer/providers/contracts/infra-machine), what Cluster API core reads from a provider's objects, so the operator can later run under Cluster API core without changes to its types.
+
+The mapping onto the REST API is small. `instanceType` is `instance_type` and `hostOSProfile` is `os_profile`. The request has no `prov_type`, because NVKE's does not: the controller derives it from the instance type, since the catalog already fixes which types are bare metal and which are VMs, in the same way the real provider derives it from the VPC and instance type. In this project the cluster object has little to do, because the organization behind the OAuth2 client already fixes the site and VPC on the server side, so its controller validates the spec, records the endpoint and reports `VPCReady`.
 
 #### Reconcile
 
-The controller acts on the difference between spec and status.
+The machine controller acts on the difference between spec and status.
 
-- With no instance id recorded, it obtains a token with client credentials from a Secret, calls `POST /v1/instances` using the resource's UID as the idempotency key so that a repeated reconcile never creates a second instance, and stores the ids.
-- With an instance id recorded, it polls `GET /v1/instances/{id}` and copies the status and IP into the resource.
-- A finalizer calls `DELETE` when the resource is removed and holds the resource until the API reports the instance gone.
+- With no instance id recorded, it obtains a token with client credentials from the `launchlayer-credentials` Secret, calls `POST /v1/instances` using the object's UID as the idempotency key so that a repeated reconcile never creates a second instance, and stores the instance and operation ids.
+- With an instance id recorded, it reads `GET /v1/instances/{id}` and requeues after a few seconds until the instance is `Ready`, then sets `addresses`, `providerID`, `ready` and `MachineProvisioned`. A `Failed` or `Flagged` instance sets `failureReason` and `failureMessage`, which Cluster API treats as terminal.
+- A finalizer calls `DELETE` when the object is removed, requeues until the API answers 404, and then removes itself.
 
-The controller owns nothing inside the cluster; its only effect is on the API.
+The controller owns nothing inside the cluster; its only effect is on the API. It is the reconcile loop of step 6 one layer up, with Kubernetes objects as the store of intent and the REST API as the reality it polls.
 
-Dependencies: added by Kubebuilder inside `operator/`, which is its own Go module (`sigs.k8s.io/controller-runtime` and the Kubernetes API packages).
+#### Under Cluster API
 
-**Check:** applying a `LaunchLayerInstance` creates an instance and the resource's status reaches Ready with the IP. Deleting the resource deletes the instance before the object disappears.
+Once the controllers work on objects applied by hand, `clusterctl init` installs Cluster API core and the kubeadm bootstrap and control-plane providers into the kind cluster, and a `Cluster` with a `MachineDeployment` whose template references `LaunchLayerMachine` drives the operator the way NVKE does. The join never completes on this machine, because nico-sim instances have no operating system behind them and KubeVirt VMs cannot boot on Apple silicon, so Cluster API reports the infrastructure ready and waits for nodes that never register. The verifiable part stops exactly at CAPLL's boundary.
+
+Dependencies: added by Kubebuilder inside `operator/` (`sigs.k8s.io/controller-runtime` and the Kubernetes API packages), and `sigs.k8s.io/cluster-api` for the contract types and conditions.
+
+**Check:** applying a `LaunchLayerCluster` and a `LaunchLayerMachine` creates an instance, and the machine reports `ready`, an address and `MachineProvisioned` `True`. Deleting the machine deletes the instance before the object disappears. Under Cluster API core, a `MachineDeployment` of three produces three instances with `InfrastructureReady`, and scaling it to one deletes two.
 
 ### 10. Deploy and observe
 
@@ -503,7 +582,7 @@ Dependencies: `github.com/prometheus/client_golang` (metrics on `/metrics`). Log
 
 ## References
 
-NVIDIA: [NVKE LaunchLayer provider docs](https://docs.nvidia.com/nvke/documentation/install-nvke/configure-an-infrastructure-provider-launch-layer), [NICo docs](https://docs.nvidia.com/infra-controller/documentation/introduction), [NICo repo](https://github.com/dsx-ai-factory/infra-controller), [NICo dev stack](https://github.com/dsx-ai-factory/infra-controller/blob/main/dev/deployment/devspace/README.md), [machine-a-tron](https://docs.nvidia.com/infra-controller/documentation/reference/development/machine-a-tron-deployment), [NVKE](https://github.com/dsx-ai-factory/nvke), [DSX Agent Gateway](https://docs.nvidia.com/dsx-exchange/agent-gateway), [dsx-exchange](https://github.com/dsx-ai-factory/dsx-exchange), [DSX OS blog](https://developer.nvidia.com/blog/nvidia-dsx-os-delivers-open-modular-software-for-operating-ai-factories-at-scale/), [What is NICo](https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico)
+NVIDIA: [NVKE LaunchLayer provider docs](https://docs.nvidia.com/nvke/documentation/install-nvke/configure-an-infrastructure-provider-launch-layer), [NICo docs](https://docs.nvidia.com/infra-controller/documentation/introduction), [NICo repo](https://github.com/dsx-ai-factory/infra-controller), [NICo dev stack](https://github.com/dsx-ai-factory/infra-controller/blob/main/dev/deployment/devspace/README.md), [machine-a-tron](https://docs.nvidia.com/infra-controller/documentation/reference/development/machine-a-tron-deployment), [NVKE](https://github.com/dsx-ai-factory/nvke), [DSX Agent Gateway](https://docs.nvidia.com/dsx-exchange/agent-gateway), [dsx-exchange](https://github.com/dsx-ai-factory/dsx-exchange), [DSX OS blog](https://developer.nvidia.com/blog/nvidia-dsx-os-delivers-open-modular-software-for-operating-ai-factories-at-scale/), [What is NICo](https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico), [What is NVKE](https://docs.nvidia.com/nvke/documentation/overview/what-is-nvke), [site and tenant cluster flow](https://docs.nvidia.com/nvke/documentation/reference/site-and-tenant-cluster-flow), [create a workload cluster](https://docs.nvidia.com/nvke/documentation/run-workload-clusters/create-a-workload-cluster)
 
 Components: [KubeVirt](https://kubevirt.io/user-guide/), [Keycloak](https://www.keycloak.org/getting-started/getting-started-docker), [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk), [Kubebuilder book](https://book.kubebuilder.io/)
 
