@@ -1,0 +1,32 @@
+README.md
+  s_bc62f95d59e715::t_f12227ec80b7d9 107,116-119
+  s_bc62f95d59e715::t_ca2a7f9efaac84 82-85,88,90-96,101-104,111-115
+  s_bc62f95d59e715::t_4bca44209122e9 99,108
+  s_bc62f95d59e715::t_10f701efaf9d98 79,100
+  s_bc62f95d59e715::t_74ff37ce912e78 504-522,585
+  s_bc62f95d59e715::t_f2aa66996f20cb 3
+  s_bc62f95d59e715::t_0a3aec817dc9da 86-87,89,97-98,109-110
+  s_bc62f95d59e715::t_92e205ed7ba8a4 56,80-81,105-106,120,128,131,160,492,495-496,498,500-503,523-526,530-536,538,540,542,544
+  h_e97ec9402955fe 488,491,493-494,497
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "c8b82df289267dd6e2c080757f164c3c2849ad00",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_bc62f95d59e715": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b110b0cc-8c34-49f6-aeac-3fc162f78574",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
