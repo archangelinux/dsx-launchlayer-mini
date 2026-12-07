@@ -1,0 +1,134 @@
+operator/.custom-gcl.yml
+  h_e97ec9402955fe 1-11
+operator/.devcontainer/devcontainer.json
+  h_e97ec9402955fe 1-35
+operator/.devcontainer/post-install.sh
+  h_e97ec9402955fe 1-153
+operator/.dockerignore
+  h_e97ec9402955fe 1-14
+operator/.github/workflows/lint.yml
+  h_e97ec9402955fe 1-29
+operator/.github/workflows/test-e2e.yml
+  h_e97ec9402955fe 1-38
+operator/.github/workflows/test.yml
+  h_e97ec9402955fe 1-29
+operator/.gitignore
+  h_e97ec9402955fe 1-30
+operator/.golangci.yml
+  h_e97ec9402955fe 1-68
+operator/AGENTS.md
+  h_e97ec9402955fe 1-320
+operator/Dockerfile
+  h_e97ec9402955fe 1-33
+operator/Makefile
+  h_e97ec9402955fe 1-261
+operator/PROJECT
+  h_e97ec9402955fe 1-30
+operator/README.md
+  h_e97ec9402955fe 1-135
+operator/api/v1beta1/groupversion_info.go
+  h_e97ec9402955fe 1-44
+operator/api/v1beta1/launchlayercluster_types.go
+  h_e97ec9402955fe 1-96
+operator/api/v1beta1/launchlayermachine_types.go
+  h_e97ec9402955fe 1-96
+operator/api/v1beta1/zz_generated.deepcopy.go
+  h_e97ec9402955fe 1-228
+operator/cmd/main.go
+  h_e97ec9402955fe 1-215
+operator/config/crd/kustomization.yaml
+  h_e97ec9402955fe 1-17
+operator/config/crd/kustomizeconfig.yaml
+  h_e97ec9402955fe 1-12
+operator/config/default/cert_metrics_manager_patch.yaml
+  h_e97ec9402955fe 1-30
+operator/config/default/kustomization.yaml
+  h_e97ec9402955fe 1-233
+operator/config/default/manager_metrics_patch.yaml
+  h_e97ec9402955fe 1-4
+operator/config/default/metrics_service.yaml
+  h_e97ec9402955fe 1-18
+operator/config/manager/kustomization.yaml
+  h_e97ec9402955fe 1-2
+operator/config/manager/manager.yaml
+  h_e97ec9402955fe 1-102
+operator/config/network-policy/allow-metrics-traffic.yaml
+  h_e97ec9402955fe 1-26
+operator/config/network-policy/kustomization.yaml
+  h_e97ec9402955fe 1-2
+operator/config/prometheus/kustomization.yaml
+  h_e97ec9402955fe 1-11
+operator/config/prometheus/monitor.yaml
+  h_e97ec9402955fe 1-27
+operator/config/prometheus/monitor_tls_patch.yaml
+  h_e97ec9402955fe 1-19
+operator/config/rbac/kustomization.yaml
+  h_e97ec9402955fe 1-31
+operator/config/rbac/launchlayercluster_admin_role.yaml
+  h_e97ec9402955fe 1-27
+operator/config/rbac/launchlayercluster_editor_role.yaml
+  h_e97ec9402955fe 1-33
+operator/config/rbac/launchlayercluster_viewer_role.yaml
+  h_e97ec9402955fe 1-29
+operator/config/rbac/launchlayermachine_admin_role.yaml
+  h_e97ec9402955fe 1-27
+operator/config/rbac/launchlayermachine_editor_role.yaml
+  h_e97ec9402955fe 1-33
+operator/config/rbac/launchlayermachine_viewer_role.yaml
+  h_e97ec9402955fe 1-29
+operator/config/rbac/leader_election_role.yaml
+  h_e97ec9402955fe 1-40
+operator/config/rbac/leader_election_role_binding.yaml
+  h_e97ec9402955fe 1-15
+operator/config/rbac/metrics_auth_role.yaml
+  h_e97ec9402955fe 1-17
+operator/config/rbac/metrics_auth_role_binding.yaml
+  h_e97ec9402955fe 1-12
+operator/config/rbac/metrics_reader_role.yaml
+  h_e97ec9402955fe 1-9
+operator/config/rbac/role.yaml
+  h_e97ec9402955fe 1-11
+operator/config/rbac/role_binding.yaml
+  h_e97ec9402955fe 1-15
+operator/config/rbac/service_account.yaml
+  h_e97ec9402955fe 1-8
+operator/config/samples/infrastructure_v1beta1_launchlayercluster.yaml
+  h_e97ec9402955fe 1-9
+operator/config/samples/infrastructure_v1beta1_launchlayermachine.yaml
+  h_e97ec9402955fe 1-9
+operator/config/samples/kustomization.yaml
+  h_e97ec9402955fe 1-5
+operator/go.mod
+  h_e97ec9402955fe 1-107
+operator/go.sum
+  h_e97ec9402955fe 1-269
+operator/hack/boilerplate.go.txt
+  h_e97ec9402955fe 1-15
+operator/internal/controller/launchlayercluster_controller.go
+  h_e97ec9402955fe 1-63
+operator/internal/controller/launchlayercluster_controller_test.go
+  h_e97ec9402955fe 1-87
+operator/internal/controller/launchlayermachine_controller.go
+  h_e97ec9402955fe 1-63
+operator/internal/controller/launchlayermachine_controller_test.go
+  h_e97ec9402955fe 1-87
+operator/internal/controller/suite_test.go
+  h_e97ec9402955fe 1-116
+operator/test/e2e/e2e_suite_test.go
+  h_e97ec9402955fe 1-119
+operator/test/e2e/e2e_test.go
+  h_e97ec9402955fe 1-339
+operator/test/utils/utils.go
+  h_e97ec9402955fe 1-226
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "98c68f981d66649fc731746d0cd071ed7c5b8473",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
