@@ -24,35 +24,40 @@ import (
 // EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
-// LaunchLayerMachineSpec defines the desired state of LaunchLayerMachine
+// the fields NVKE's node pool carries in its launchLayer object, plus the provider id the Cluster API contract requires
 type LaunchLayerMachineSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
-
-	// foo is an example field of LaunchLayerMachine. Edit launchlayermachine_types.go to remove/update
+	// bm-gpu-8x for bare metal; vm-small or vm-medium for a VM; the prov_type is derived from it
+	InstanceType string `json:"instanceType"`
 	// +optional
-	Foo *string `json:"foo,omitempty"`
+	HostOSProfile string `json:"hostOSProfile,omitempty"`
+	// launchlayer://<instance id>, set by the controller once the instance exists; Cluster API matches it to the Node
+	// +optional
+	ProviderID *string `json:"providerID,omitempty"`
 }
 
-// LaunchLayerMachineStatus defines the observed state of LaunchLayerMachine.
+type MachineAddress struct {
+	// InternalIP, ExternalIP, Hostname
+	Type    string `json:"type"`
+	Address string `json:"address"`
+}
+
 type LaunchLayerMachineStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
-
-	// conditions represent the current state of the LaunchLayerMachine resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// the Cluster API v1beta2 contract: initialization.provisioned and addresses on success, a Ready condition core mirrors into InfrastructureReady
+	// +optional
+	Initialization Initialization `json:"initialization,omitempty,omitzero"`
+	// +optional
+	Addresses []MachineAddress `json:"addresses,omitempty"`
+	// kept from the v1beta1 contract, which core reads until April 2027; v1beta2 takes the failure from the Ready condition
+	// +optional
+	FailureReason *string `json:"failureReason,omitempty"`
+	// +optional
+	FailureMessage *string `json:"failureMessage,omitempty"`
+	// the controller's own bookkeeping against the REST API
+	// +optional
+	InstanceID string `json:"instanceID,omitempty"`
+	// +optional
+	OperationID string `json:"operationID,omitempty"`
+	// Ready is the condition core mirrors; MachineProvisioned is the condition CAPLL reports
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -61,6 +66,10 @@ type LaunchLayerMachineStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Type",type=string,JSONPath=`.spec.instanceType`
+// +kubebuilder:printcolumn:name="Instance",type=string,JSONPath=`.status.instanceID`
+// +kubebuilder:printcolumn:name="Provisioned",type=boolean,JSONPath=`.status.initialization.provisioned`
+// +kubebuilder:printcolumn:name="Address",type=string,JSONPath=`.status.addresses[0].address`
 
 // LaunchLayerMachine is the Schema for the launchlayermachines API
 type LaunchLayerMachine struct {

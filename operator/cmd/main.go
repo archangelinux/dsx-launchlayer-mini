@@ -17,18 +17,26 @@ limitations under the License.
 package main
 
 import (
+	"context"
 	"crypto/tls"
 	"flag"
+	"fmt"
 	"os"
+	"strings"
+	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
@@ -37,6 +45,7 @@ import (
 
 	infrastructurev1beta1 "github.com/archangelinux/dsx-launchlayer-mini/operator/api/v1beta1"
 	"github.com/archangelinux/dsx-launchlayer-mini/operator/internal/controller"
+	"github.com/archangelinux/dsx-launchlayer-mini/operator/internal/launchlayer"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -56,6 +65,7 @@ func init() {
 func main() {
 	var metricsAddr string
 	var metricsCertPath, metricsCertName, metricsCertKey string
+	var baseURL, credentialsSecret string
 	var webhookCertPath, webhookCertName, webhookCertKey string
 	var webhookPort int
 	var enableLeaderElection bool
@@ -63,6 +73,9 @@ func main() {
 	var secureMetrics bool
 	var enableHTTP2 bool
 	var tlsOpts []func(*tls.Config)
+	flag.StringVar(&baseURL, "base-url", os.Getenv("LAUNCHLAYER_URL"), "The LaunchLayer API address, as CAPLL's flag of the same name.")
+	flag.StringVar(&credentialsSecret, "credentials-secret", "capll-system/launchlayer-credentials",
+		"namespace/name of the Secret holding issuerURL, clientID, clientSecret and scopes; when absent, OIDC_ISSUER, LAUNCHLAYER_CLIENT_ID and LAUNCHLAYER_CLIENT_SECRET from the environment are used.")
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -189,9 +202,16 @@ func main() {
 		setupLog.Error(err, "Failed to create controller", "controller", "launchlayercluster")
 		os.Exit(1)
 	}
+	api, err := launchLayerClient(baseURL, credentialsSecret, mgr)
+	if err != nil {
+		setupLog.Error(err, "Failed to configure the LaunchLayer client")
+		os.Exit(1)
+	}
 	if err := (&controller.LaunchLayerMachineReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:      mgr.GetClient(),
+		Scheme:      mgr.GetScheme(),
+		LaunchLayer: api,
+		Poll:        10 * time.Second,
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "launchlayermachine")
 		os.Exit(1)
@@ -212,4 +232,38 @@ func main() {
 		setupLog.Error(err, "Failed to run manager")
 		os.Exit(1)
 	}
+}
+
+// credentials come from the Secret NVKE's CAPLL uses, or from the environment when running outside a cluster
+func launchLayerClient(baseURL, secretRef string, mgr ctrl.Manager) (*launchlayer.Client, error) {
+	if baseURL == "" {
+		return nil, fmt.Errorf("--base-url or LAUNCHLAYER_URL is required")
+	}
+	issuer, clientID, clientSecret := os.Getenv("OIDC_ISSUER"), os.Getenv("LAUNCHLAYER_CLIENT_ID"), os.Getenv("LAUNCHLAYER_CLIENT_SECRET")
+	var scopes []string
+	ns, name, ok := strings.Cut(secretRef, "/")
+	if ok {
+		// the manager's cache is not running yet, so read the Secret directly
+		reader, err := client.New(mgr.GetConfig(), client.Options{Scheme: mgr.GetScheme()})
+		if err != nil {
+			return nil, err
+		}
+		var secret corev1.Secret
+		switch err := reader.Get(context.Background(), types.NamespacedName{Namespace: ns, Name: name}, &secret); {
+		case err == nil:
+			issuer, clientID, clientSecret = string(secret.Data["issuerURL"]), string(secret.Data["clientID"]), string(secret.Data["clientSecret"])
+			if s := string(secret.Data["scopes"]); s != "" {
+				scopes = strings.Fields(s)
+			}
+			setupLog.Info("LaunchLayer credentials loaded", "secret", secretRef)
+		case apierrors.IsNotFound(err) && issuer != "":
+			setupLog.Info("LaunchLayer credentials from the environment", "secret", secretRef+" not found")
+		default:
+			return nil, fmt.Errorf("credentials secret %s: %w", secretRef, err)
+		}
+	}
+	if issuer == "" || clientID == "" || clientSecret == "" {
+		return nil, fmt.Errorf("no LaunchLayer credentials: create %s or set OIDC_ISSUER, LAUNCHLAYER_CLIENT_ID and LAUNCHLAYER_CLIENT_SECRET", secretRef)
+	}
+	return launchlayer.New(baseURL, launchlayer.ClientCredentials(issuer, clientID, clientSecret, scopes)), nil
 }

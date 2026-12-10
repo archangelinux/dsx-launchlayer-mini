@@ -1,10 +1,15 @@
 package api
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/archangelinux/dsx-launchlayer-mini/internal/store"
 )
+
+// a join script is a few kilobytes; the limit keeps user_data from becoming a file upload
+// it sits under the 64 KiB the audit middleware copies, so an oversized value is refused by name rather than truncated
+const maxUserData = 32 * 1024
 
 var instanceTypes = map[store.ProvType][]string{
 	store.BareMetal: {"bm-gpu-8x"},
@@ -19,6 +24,10 @@ func validate(req CreateRequest) *APIError {
 	if req.OSProfile == "" {
 		return &APIError{Code: "invalid_argument", Field: "os_profile",
 			Message: "os_profile is required"}
+	}
+	if len(req.UserData) > maxUserData {
+		return &APIError{Code: "invalid_argument", Field: "user_data",
+			Message: fmt.Sprintf("user_data must be at most %d bytes; you sent %d", maxUserData, len(req.UserData))}
 	}
 	allowed, ok := instanceTypes[req.ProvType]
 	if !ok {

@@ -342,3 +342,29 @@ func TestExpiredPlanReleasesQuota(t *testing.T) {
 		t.Fatalf("plan after the others expired: status = %d, want 201; body: %s", rec.Code, rec.Body.String())
 	}
 }
+
+// user_data is stored on the instance and never returned, since it carries a node's join credentials
+func TestCreateStoresUserData(t *testing.T) {
+	mem := storetest.NewMemory(testOrgs...)
+	router := NewRouter(NewHandler(mem, mem, mem), fakeVerifier{}, mem, mem)
+	body := `{"label":"demo","prov_type":"bare_metal","instance_type":"bm-gpu-8x","os_profile":"ubuntu-24.04","user_data":"#cloud-config\nruncmd: [kubeadm join]"}`
+
+	rec := do(router, "POST", "/v1/instances", body, orange("k1"))
+	if rec.Code != 202 {
+		t.Fatalf("create: status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "kubeadm") {
+		t.Fatal("user_data must not be echoed in the response")
+	}
+	var in store.Instance
+	json.Unmarshal(rec.Body.Bytes(), &in)
+	stored, _ := mem.Instance(in.ID)
+	if !strings.Contains(stored.UserData, "kubeadm join") {
+		t.Fatalf("user_data not stored: %q", stored.UserData)
+	}
+
+	big := `{"label":"demo","prov_type":"bare_metal","instance_type":"bm-gpu-8x","os_profile":"ubuntu-24.04","user_data":"` + strings.Repeat("x", 40000) + `"}`
+	if rec := do(router, "POST", "/v1/instances", big, orange("k2")); rec.Code != 400 || !strings.Contains(rec.Body.String(), "user_data") {
+		t.Fatalf("oversized user_data: status = %d; body: %s", rec.Code, rec.Body.String())
+	}
+}

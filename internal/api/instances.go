@@ -13,6 +13,8 @@ type CreateRequest struct {
 	ProvType     store.ProvType `json:"prov_type"`
 	InstanceType string         `json:"instance_type"`
 	OSProfile    string         `json:"os_profile"`
+	// cloud-init the machine runs at first boot; a Cluster API provider sends the node's join script here
+	UserData string `json:"user_data,omitempty"`
 }
 
 type Handler struct {
@@ -77,6 +79,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		ProvType:       req.ProvType,
 		InstanceType:   req.InstanceType,
 		OSProfile:      req.OSProfile,
+		UserData:       req.UserData,
 		Status:         store.StatusPending,
 		IdempotencyKey: key,
 	}

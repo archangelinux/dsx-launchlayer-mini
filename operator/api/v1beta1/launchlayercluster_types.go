@@ -24,35 +24,35 @@ import (
 // EDIT THIS FILE!  THIS IS SCAFFOLDING FOR YOU TO OWN!
 // NOTE: json tags are required.  Any new fields you add must have json tags for the fields to be serialized.
 
-// LaunchLayerClusterSpec defines the desired state of LaunchLayerCluster
+// the fields NVKE's cluster definition carries in its launchLayer object
+// the organization behind the client credentials already fixes the site and VPC on the server, so these are recorded and reported, not resolved
 type LaunchLayerClusterSpec struct {
-	// INSERT ADDITIONAL SPEC FIELDS - desired state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-	// The following markers will use OpenAPI v3 schema to validate the value
-	// More info: https://book.kubebuilder.io/reference/markers/crd-validation.html
-
-	// foo is an example field of LaunchLayerCluster. Edit launchlayercluster_types.go to remove/update
+	SiteID string `json:"siteID"`
 	// +optional
-	Foo *string `json:"foo,omitempty"`
+	VPCID string `json:"vpcID,omitempty"`
+	// +optional
+	OrgID string `json:"orgID,omitempty"`
+	// where the workload cluster's API server will be reached; the Cluster API contract requires it once the cluster is ready
+	// +optional
+	ControlPlaneEndpoint APIEndpoint `json:"controlPlaneEndpoint,omitempty"`
 }
 
-// LaunchLayerClusterStatus defines the observed state of LaunchLayerCluster.
+type APIEndpoint struct {
+	Host string `json:"host"`
+	Port int32  `json:"port"`
+}
+
+// the Cluster API v1beta2 contract reports provisioning here rather than in a ready boolean
+type Initialization struct {
+	// +optional
+	Provisioned *bool `json:"provisioned,omitempty"`
+}
+
 type LaunchLayerClusterStatus struct {
-	// INSERT ADDITIONAL STATUS FIELD - define observed state of cluster
-	// Important: Run "make" to regenerate code after modifying this file
-
-	// For Kubernetes API conventions, see:
-	// https://github.com/kubernetes/community/blob/master/contributors/devel/sig-architecture/api-conventions.md#typical-status-properties
-
-	// conditions represent the current state of the LaunchLayerCluster resource.
-	// Each condition has a unique type and reflects the status of a specific aspect of the resource.
-	//
-	// Standard condition types include:
-	// - "Available": the resource is fully functional
-	// - "Progressing": the resource is being created or updated
-	// - "Degraded": the resource failed to reach or maintain its desired state
-	//
-	// The status of each condition is one of True, False, or Unknown.
+	// core reads initialization.provisioned before it creates Machines
+	// +optional
+	Initialization Initialization `json:"initialization,omitempty,omitzero"`
+	// Ready is mirrored by core into the Cluster's InfrastructureReady; VPCReady is the condition CAPLL reports
 	// +listType=map
 	// +listMapKey=type
 	// +optional
@@ -61,6 +61,8 @@ type LaunchLayerClusterStatus struct {
 
 // +kubebuilder:object:root=true
 // +kubebuilder:subresource:status
+// +kubebuilder:printcolumn:name="Site",type=string,JSONPath=`.spec.siteID`
+// +kubebuilder:printcolumn:name="Provisioned",type=boolean,JSONPath=`.status.initialization.provisioned`
 
 // LaunchLayerCluster is the Schema for the launchlayerclusters API
 type LaunchLayerCluster struct {

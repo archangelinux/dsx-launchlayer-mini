@@ -21,12 +21,13 @@ type fakeNICo struct {
 	statuses    []string           // what GetInstance reports on successive calls
 	terminating bool               // a deleted instance reports Terminating instead of 404
 	created     []string           // NICo instance ids created
+	userData    map[string]string  // NICo instance id -> user data sent with the create
 	deleted     []string
 	rebooted    []string
 }
 
 func newFakeNICo() *fakeNICo {
-	return &fakeNICo{fail: map[string][]error{}, statuses: []string{nico.InstanceReady}}
+	return &fakeNICo{fail: map[string][]error{}, statuses: []string{nico.InstanceReady}, userData: map[string]string{}}
 }
 
 func (f *fakeNICo) next(method string) error {
@@ -55,6 +56,7 @@ func (f *fakeNICo) CreateInstance(_ context.Context, req nico.CreateInstanceRequ
 	defer f.mu.Unlock()
 	id := "nico-" + req.Name
 	f.created = append(f.created, id)
+	f.userData[id] = req.UserData
 	return nico.Instance{ID: id, Name: req.Name, Status: "Pending"}, nil
 }
 
@@ -701,5 +703,33 @@ func TestVMCreateFailsClearlyWithoutCluster(t *testing.T) {
 	h.tick(t)
 	if _, ok := h.mem.Instance(in.ID); ok {
 		t.Fatal("a vm row with no cluster is removed on delete")
+	}
+}
+
+// the join script a controller supplies travels to the provider as first-boot data
+func TestUserDataReachesTheProvider(t *testing.T) {
+	h := newHarness()
+	in, _, err := h.mem.CreateInstance(context.Background(), store.Instance{
+		ID: store.NewID(), OrgID: org.ID, Label: "demo", ProvType: store.BareMetal, InstanceType: "bm-gpu-8x",
+		OSProfile: "ubuntu-24.04", Status: store.StatusPending, IdempotencyKey: store.NewID(), UserData: "#cloud-config bare",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vm, _, err := h.mem.CreateInstance(context.Background(), store.Instance{
+		ID: store.NewID(), OrgID: org.ID, Label: "v", ProvType: store.VM, InstanceType: "vm-small",
+		OSProfile: "ubuntu-24.04", Status: store.StatusPending, IdempotencyKey: store.NewID(), UserData: "#cloud-config vm",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	h.tick(t)
+
+	if got := h.nico.userData["nico-"+in.ID]; got != "#cloud-config bare" {
+		t.Fatalf("NICo request user data = %q", got)
+	}
+	if spec := h.vms.vms[kubevirt.NamespaceFor(org.ID)+"/"+vm.ID]; spec.UserData != "#cloud-config vm" {
+		t.Fatalf("VM spec user data = %q", spec.UserData)
 	}
 }

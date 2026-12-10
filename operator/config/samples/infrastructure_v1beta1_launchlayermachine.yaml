@@ -1,9 +1,7 @@
 apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
 kind: LaunchLayerMachine
 metadata:
-  labels:
-    app.kubernetes.io/name: operator
-    app.kubernetes.io/managed-by: kustomize
-  name: launchlayermachine-sample
+  name: tenant-a-w-0001
 spec:
-  # TODO(user): Add fields here
+  instanceType: bm-gpu-8x
+  hostOSProfile: ubuntu-24.04

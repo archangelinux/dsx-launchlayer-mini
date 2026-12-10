@@ -21,6 +21,7 @@ create table if not exists instances (
     prov_type       text not null,
     instance_type   text not null,
     os_profile      text not null,
+    user_data       text not null default '',
     status          text not null check (status in ('Pending','Provisioning','Ready','Failed','Deleting','Flagged')),
     status_reason   text not null default '',
     idempotency_key text not null,

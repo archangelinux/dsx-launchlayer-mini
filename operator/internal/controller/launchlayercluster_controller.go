@@ -19,6 +19,8 @@ package controller
 import (
 	"context"
 
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -37,20 +39,31 @@ type LaunchLayerClusterReconciler struct {
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=launchlayerclusters/status,verbs=get;update;patch
 // +kubebuilder:rbac:groups=infrastructure.cluster.x-k8s.io,resources=launchlayerclusters/finalizers,verbs=update
 
-// Reconcile is part of the main kubernetes reconciliation loop which aims to
-// move the current state of the cluster closer to the desired state.
-// TODO(user): Modify the Reconcile function to compare the state specified by
-// the LaunchLayerCluster object against the actual cluster state, and then
-// perform operations to make the cluster state reflect the state specified by
-// the user.
-//
-// For more details, check Reconcile and its Result here:
-// - https://pkg.go.dev/sigs.k8s.io/controller-runtime@v0.25.0/pkg/reconcile
+// the organization behind the client credentials fixes the site and VPC on the server, so the cluster has nothing to provision
+// it records the endpoint and reports VPCReady, which is what Cluster API core waits for before it creates Machines
 func (r *LaunchLayerClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
-	_ = logf.FromContext(ctx)
-
-	// TODO(user): your logic here
-
+	var c infrastructurev1beta1.LaunchLayerCluster
+	if err := r.Get(ctx, req.NamespacedName, &c); err != nil {
+		return ctrl.Result{}, client.IgnoreNotFound(err)
+	}
+	if !c.DeletionTimestamp.IsZero() {
+		return ctrl.Result{}, nil
+	}
+	base := c.DeepCopy()
+	yes := true
+	c.Status.Initialization.Provisioned = &yes
+	// Ready is the condition core mirrors into the Cluster's InfrastructureReady; VPCReady is CAPLL's own
+	for _, t := range []string{"VPCReady", "Ready"} {
+		meta.SetStatusCondition(&c.Status.Conditions, metav1.Condition{
+			Type: t, Status: metav1.ConditionTrue, Reason: "ProvidedByOrganization",
+			Message:            "site " + c.Spec.SiteID + " and the VPC are fixed by the organization behind the client credentials",
+			ObservedGeneration: c.Generation,
+		})
+	}
+	if err := r.Status().Patch(ctx, &c, client.MergeFrom(base)); err != nil {
+		return ctrl.Result{}, err
+	}
+	logf.FromContext(ctx).Info("cluster ready", "site", c.Spec.SiteID)
 	return ctrl.Result{}, nil
 }
 

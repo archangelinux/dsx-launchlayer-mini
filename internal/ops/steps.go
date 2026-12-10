@@ -101,7 +101,7 @@ func (b bareMetal) create(ctx context.Context, org store.Organization, in *store
 	}
 	req := nico.CreateInstanceRequest{
 		Name: in.ID, TenantID: org.NICoTenantID, VPCID: in.NICoVPCID,
-		InstanceTypeID: typeID, OperatingSystemID: osID,
+		InstanceTypeID: typeID, OperatingSystemID: osID, UserData: in.UserData,
 	}
 	if b.config.SubnetID != "" {
 		req.Interfaces = []nico.InterfaceRequest{{SubnetID: b.config.SubnetID}}
@@ -169,7 +169,7 @@ func (v virtualMachines) create(ctx context.Context, org store.Organization, in 
 	if err := v.vms.EnsureNamespace(ctx, ns); err != nil {
 		return err
 	}
-	return v.vms.CreateVM(ctx, kubevirt.VMSpec{Namespace: ns, Name: in.ID, Image: image, Memory: memory})
+	return v.vms.CreateVM(ctx, kubevirt.VMSpec{Namespace: ns, Name: in.ID, Image: image, Memory: memory, UserData: in.UserData})
 }
 
 func (v virtualMachines) observe(ctx context.Context, org store.Organization, in store.Instance) (observation, error) {

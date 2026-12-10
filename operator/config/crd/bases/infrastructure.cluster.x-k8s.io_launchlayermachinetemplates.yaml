@@ -1,0 +1,75 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.22.0
+  name: launchlayermachinetemplates.infrastructure.cluster.x-k8s.io
+spec:
+  group: infrastructure.cluster.x-k8s.io
+  names:
+    kind: LaunchLayerMachineTemplate
+    listKind: LaunchLayerMachineTemplateList
+    plural: launchlayermachinetemplates
+    singular: launchlayermachinetemplate
+  scope: Namespaced
+  versions:
+  - name: v1beta1
+    schema:
+      openAPIV3Schema:
+        description: LaunchLayerMachineTemplate is the Schema for the launchlayermachinetemplates
+          API
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            description: spec defines the desired state of LaunchLayerMachineTemplate
+            properties:
+              template:
+                properties:
+                  metadata:
+                    type: object
+                  spec:
+                    description: the fields NVKE's node pool carries in its launchLayer
+                      object, plus the provider id the Cluster API contract requires
+                    properties:
+                      hostOSProfile:
+                        type: string
+                      instanceType:
+                        description: bm-gpu-8x for bare metal; vm-small or vm-medium
+                          for a VM; the prov_type is derived from it
+                        type: string
+                      providerID:
+                        description: launchlayer://<instance id>, set by the controller
+                          once the instance exists; Cluster API matches it to the
+                          Node
+                        type: string
+                    required:
+                    - instanceType
+                    type: object
+                required:
+                - spec
+                type: object
+            required:
+            - template
+            type: object
+        required:
+        - spec
+        type: object
+    served: true
+    storage: true

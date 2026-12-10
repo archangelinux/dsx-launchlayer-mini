@@ -1,0 +1,57 @@
+# a workload cluster driven by Cluster API core: one control-plane machine obtained through LaunchLayer
+# the join never completes on a machine whose instances cannot boot, so the check stops at InfrastructureReady
+apiVersion: cluster.x-k8s.io/v1beta2
+kind: Cluster
+metadata:
+  name: tenant-a
+spec:
+  clusterNetwork:
+    pods:
+      cidrBlocks: ["192.168.0.0/16"]
+  infrastructureRef:
+    apiGroup: infrastructure.cluster.x-k8s.io
+    kind: LaunchLayerCluster
+    name: tenant-a
+  controlPlaneRef:
+    apiGroup: controlplane.cluster.x-k8s.io
+    kind: KubeadmControlPlane
+    name: tenant-a-control-plane
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: LaunchLayerCluster
+metadata:
+  name: tenant-a
+spec:
+  siteID: site-1
+  orgID: orange-org
+  controlPlaneEndpoint:
+    host: tenant-a.example.internal
+    port: 6443
+---
+apiVersion: controlplane.cluster.x-k8s.io/v1beta2
+kind: KubeadmControlPlane
+metadata:
+  name: tenant-a-control-plane
+spec:
+  replicas: 1
+  version: v1.34.0
+  machineTemplate:
+    spec:
+      infrastructureRef:
+        apiGroup: infrastructure.cluster.x-k8s.io
+        kind: LaunchLayerMachineTemplate
+        name: tenant-a-control-plane
+  kubeadmConfigSpec:
+    initConfiguration:
+      nodeRegistration:
+        name: '{{ ds.meta_data.hostname }}'
+---
+apiVersion: infrastructure.cluster.x-k8s.io/v1beta1
+kind: LaunchLayerMachineTemplate
+metadata:
+  name: tenant-a-control-plane
+spec:
+  template:
+    spec:
+      instanceType: bm-gpu-8x
+      hostOSProfile: ubuntu-24.04

@@ -9,12 +9,14 @@ import (
 )
 
 type Instance struct {
-	ID             string    `json:"id"`
-	OrgID          string    `json:"org_id"`
-	Label          string    `json:"label"`
-	ProvType       ProvType  `json:"prov_type"`
-	InstanceType   string    `json:"instance_type"`
-	OSProfile      string    `json:"os_profile"`
+	ID           string   `json:"id"`
+	OrgID        string   `json:"org_id"`
+	Label        string   `json:"label"`
+	ProvType     ProvType `json:"prov_type"`
+	InstanceType string   `json:"instance_type"`
+	OSProfile    string   `json:"os_profile"`
+	// first-boot data handed to the machine, such as a node's join script; never returned by the API
+	UserData       string    `json:"-"`
 	Status         Status    `json:"status"`
 	StatusReason   string    `json:"status_reason,omitempty"`
 	IdempotencyKey string    `json:"-"`
@@ -40,13 +42,13 @@ type InstanceStore interface {
 	RemoveInstance(ctx context.Context, id string) error
 }
 
-const instanceColumns = `id, org_id, label, prov_type, instance_type, os_profile,
+const instanceColumns = `id, org_id, label, prov_type, instance_type, os_profile, user_data,
 	status, status_reason, idempotency_key, nico_instance_id, nico_vpc_id, ip, console_url, created_at`
 
 func scanInstance(row pgx.Row) (Instance, error) {
 	var in Instance
 	err := row.Scan(&in.ID, &in.OrgID, &in.Label, &in.ProvType, &in.InstanceType,
-		&in.OSProfile, &in.Status, &in.StatusReason, &in.IdempotencyKey,
+		&in.OSProfile, &in.UserData, &in.Status, &in.StatusReason, &in.IdempotencyKey,
 		&in.NICoInstanceID, &in.NICoVPCID, &in.IP, &in.ConsoleURL, &in.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Instance{}, ErrNotFound
@@ -87,10 +89,10 @@ func (p *Postgres) CreateInstance(ctx context.Context, in Instance) (Instance, O
 	}
 
 	created, err := scanInstance(tx.QueryRow(ctx, `insert into instances
-		(id, org_id, label, prov_type, instance_type, os_profile, status, idempotency_key)
-		values ($1, $2, $3, $4, $5, $6, $7, $8)
+		(id, org_id, label, prov_type, instance_type, os_profile, user_data, status, idempotency_key)
+		values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 		returning `+instanceColumns,
-		in.ID, in.OrgID, in.Label, in.ProvType, in.InstanceType, in.OSProfile, in.Status, in.IdempotencyKey))
+		in.ID, in.OrgID, in.Label, in.ProvType, in.InstanceType, in.OSProfile, in.UserData, in.Status, in.IdempotencyKey))
 	if err != nil {
 		return Instance{}, Operation{}, err
 	}
