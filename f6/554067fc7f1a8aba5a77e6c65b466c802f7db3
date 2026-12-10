@@ -1,0 +1,124 @@
+operator/internal/controller/launchlayermachine_controller.go
+  s_bc62f95d59e715::t_3fe30c9f4aefb8 70-78,87-96,108,119-147,156-188,240-245
+  s_bc62f95d59e715::t_5a142e39545ee6 80-81,106-107,110,150-151,189,191-237,246,255
+  s_bc62f95d59e715::t_902fd01bbb306e 67-69
+  s_bc62f95d59e715::t_47286fc6b5b440 79
+  s_bc62f95d59e715::t_b2d8b6c15a7225 82-86
+  s_bc62f95d59e715::t_a9c62c7d41e886 97-99,103-105
+  s_bc62f95d59e715::t_cd1f82acadef4b 109
+  s_bc62f95d59e715::t_7c035e440853b2 111-113,116-118
+  s_bc62f95d59e715::t_064b0462763d42 148-149
+  s_bc62f95d59e715::t_4e1712b6ef1ab5 152-155
+  s_bc62f95d59e715::t_7bc225191390c4 238-239
+  s_bc62f95d59e715::t_2cfb44f3dc9052 247-249,252-254
+  s_bc62f95d59e715::t_93ed26a849608c 21-23,25-28,30,33,37,40-51,54-56,62-63,66,100-102,114-115,250-251,257-265
+operator/internal/launchlayer/client.go
+  s_bc62f95d59e715::t_0091e4e9ac96f9 27
+  s_bc62f95d59e715::t_1b482bb31cd422 1-26,28-153
+operator/internal/controller/launchlayermachine_controller_test.go
+  s_bc62f95d59e715::t_a663b93262af0f 5-13,15-18,21-25,28,31-38,40,42,44-47,49-70,72-84,86-207,209-233,235-314,354-355
+  s_bc62f95d59e715::t_0091e4e9ac96f9 20
+  s_bc62f95d59e715::t_4189621194c1ab 39,43,71,315-353
+  s_bc62f95d59e715::t_5a142e39545ee6 356-377
+  s_bc62f95d59e715::t_756eae66024bc9 208
+  s_bc62f95d59e715::t_174d3c2fc02c33 234
+internal/ops/reconciler_test.go
+  s_bc62f95d59e715::t_96363caa62f02c 24,30,59,708-734
+  s_bc62f95d59e715::t_6240d774aaab5e 735
+operator/config/rbac/kustomization.yaml
+  s_bc62f95d59e715::t_672a271c0070c0 25-27
+operator/config/samples/cluster-api/tenant-a.yaml
+  s_bc62f95d59e715::t_77b76832025594 44-47
+  s_bc62f95d59e715::t_ebfeb8389a5406 1-43,48-57
+operator/internal/controller/launchlayercluster_controller_test.go
+  s_bc62f95d59e715::t_a663b93262af0f 5,7,9-11,16-33,35-43
+  s_bc62f95d59e715::t_81cac01ee6de10 34
+operator/config/crd/bases/infrastructure.cluster.x-k8s.io_launchlayermachinetemplates.yaml
+  s_bc62f95d59e715::t_80b8b948a7661d 1-75
+internal/ops/steps.go
+  s_bc62f95d59e715::t_86b8659c3e03c4 104,172
+internal/api/validate.go
+  s_bc62f95d59e715::t_86b8659c3e03c4 4,13,28-30
+  s_bc62f95d59e715::t_6f687f0d7e1c9f 10-12
+  s_bc62f95d59e715::t_b76583326ea0ef 31
+operator/cmd/main.go
+  s_bc62f95d59e715::t_928a642dd214b3 25-26
+  s_bc62f95d59e715::t_ab943b75f6c39e 20,23,32-33,35,39,48,68,76-78,205-209,211-214,236-269
+operator/internal/controller/launchlayercluster_controller.go
+  s_bc62f95d59e715::t_252676c6d3215f 48,51,53-62,65
+  s_bc62f95d59e715::t_3fe30c9f4aefb8 52,63
+  s_bc62f95d59e715::t_95d3ba1ba74071 22-23,42-43,45-47,49-50,64,66
+operator/config/rbac/launchlayermachinetemplate_editor_role.yaml
+  s_bc62f95d59e715::t_672a271c0070c0 1-33
+internal/store/instances.go
+  s_bc62f95d59e715::t_86b8659c3e03c4 18-19,45,51,92-93,95
+  s_bc62f95d59e715::t_20f92fbfcff348 12-17
+operator/config/crd/kustomization.yaml
+  s_bc62f95d59e715::t_252676c6d3215f 7
+  s_bc62f95d59e715::t_672a271c0070c0 12
+  s_bc62f95d59e715::t_cfd81b4d4fe0ba 4-6,8
+operator/config/samples/kustomization.yaml
+  s_bc62f95d59e715::t_672a271c0070c0 5
+operator/api/v1beta1/zz_generated.deepcopy.go
+  s_bc62f95d59e715::t_672a271c0070c0 28,30-31,35-37,39-41,43,45,50-51,55-57,59-61,248,253,258,278-336,338,341-342,345-347,349-353,355,357-358,361-363,365-369,371-372,376-378,380-382
+  s_bc62f95d59e715::t_7b13fb94182c91 29,32-34,38,42,44,46-49,52-54,58,62,68,125,141,223-224,243-247,249-252,254-257,277,337,339-340,343-344,348,354,356,359-360,364,370,373-375,379
+operator/config/rbac/launchlayermachinetemplate_admin_role.yaml
+  s_bc62f95d59e715::t_672a271c0070c0 1-27
+operator/api/v1beta1/launchlayermachinetemplate_types.go
+  s_bc62f95d59e715::t_80b8b948a7661d 34
+  s_bc62f95d59e715::t_672a271c0070c0 1-26,28,30-31,33,36-70
+  s_bc62f95d59e715::t_c493dbfd04b244 27,29,32,35
+internal/api/instances_test.go
+  s_bc62f95d59e715::t_6f687f0d7e1c9f 366
+  s_bc62f95d59e715::t_c3a8ab72401e8e 368
+  s_bc62f95d59e715::t_96363caa62f02c 345-365,367,369-370
+operator/PROJECT
+  s_bc62f95d59e715::t_672a271c0070c0 30-37
+internal/api/instances.go
+  s_bc62f95d59e715::t_20f92fbfcff348 17
+  s_bc62f95d59e715::t_86b8659c3e03c4 16,82
+internal/store/schema.sql
+  s_bc62f95d59e715::t_86b8659c3e03c4 24
+operator/config/rbac/role.yaml
+  s_bc62f95d59e715::t_80b8b948a7661d 7,9,11-23,25,28,31-32,35-36,38,41,43,45,48-49
+  s_bc62f95d59e715::t_ea62ef6926c659 1,8,10,24,26-27,29-30,33-34,37,39-40,42,44,46-47,50-51
+operator/config/samples/infrastructure_v1beta1_launchlayermachinetemplate.yaml
+  s_bc62f95d59e715::t_672a271c0070c0 1-9
+operator/config/rbac/launchlayermachinetemplate_viewer_role.yaml
+  s_bc62f95d59e715::t_672a271c0070c0 1-29
+operator/config/crd/bases/infrastructure.cluster.x-k8s.io_launchlayerclusters.yaml
+  s_bc62f95d59e715::t_4e6b8aa46a7bfa 1-150
+operator/config/crd/bases/infrastructure.cluster.x-k8s.io_launchlayermachines.yaml
+  s_bc62f95d59e715::t_55740e84d83d9e 1-171
+operator/config/samples/infrastructure_v1beta1_launchlayercluster.yaml
+  s_bc62f95d59e715::t_9ef4d012a263cb 4,6-10
+operator/config/samples/infrastructure_v1beta1_launchlayermachine.yaml
+  s_bc62f95d59e715::t_70c1647d664a9f 4,6-7
+operator/go.mod
+  s_bc62f95d59e715::t_5f21d36dabc0f4 8-9
+operator/api/v1beta1/launchlayercluster_types.go
+  s_bc62f95d59e715::t_8a274303a534b2 27-28,30-38,40-46,48,52-55,64-65
+operator/api/v1beta1/launchlayermachine_types.go
+  s_bc62f95d59e715::t_ccd64e02204335 27,29-33,35-41,45-60,69-72
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "f6554067fc7f1a8aba5a77e6c65b466c802f7db3",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_bc62f95d59e715": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b110b0cc-8c34-49f6-aeac-3fc162f78574",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
