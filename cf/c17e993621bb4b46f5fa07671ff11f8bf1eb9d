@@ -1,0 +1,51 @@
+README.md
+  s_bc62f95d59e715::t_122926d458e40b 118,172,182,565,568,578-585,588,590
+  s_5ed45fedc4f46e::t_ae51ea671a2f9b 11
+  s_bc62f95d59e715::t_64099b82289a72 81,115,142,364,388-390,396,402,406,408,410,412-414,552,558
+  s_bc62f95d59e715::t_648f89a863653d 110,120,496,510,512
+  s_5ed45fedc4f46e::t_854abc17e495e6 33,42,143,145,311,325,332,336,354,356,358,376,394,450,473,475,572
+  s_bc62f95d59e715::t_bdc3306a7c7665 576
+  s_bc62f95d59e715::t_8919576019e1b3 524-525,546,592
+  h_e97ec9402955fe 5,9,13,15,17
+  s_bc62f95d59e715::t_f00c44716baefd 503-509,511,513-516
+  s_5ed45fedc4f46e::t_c34a1e6c7c9331 384
+  s_bc62f95d59e715::t_fdecce2865bdfe 94
+  s_5ed45fedc4f46e::t_502e90e7c4feb4 3,56-58
+  s_5ed45fedc4f46e::t_ffdfb0cc39668d 392
+  s_bc62f95d59e715::t_292c96d3310a4e 554-555,560-564,566-567,569-571
+  s_5ed45fedc4f46e::t_e390b5e01a2b72 34,68,113,116,257,286,317,422,447,586
+  s_5ed45fedc4f46e::t_7becdc1debf123 404
+  s_bc62f95d59e715::t_35e257972c177f 517
+  s_bc62f95d59e715::t_f5776ec6e88e8e 559
+  s_bc62f95d59e715::t_ab2c71d2ea7480 577
+  h_e97ec9402955fe 16,403,587
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "cfc17e993621bb4b46f5fa07671ff11f8bf1eb9d",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_5ed45fedc4f46e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1fe8ca79-f22f-4a07-818b-96667d7e792f",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    },
+    "s_bc62f95d59e715": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b110b0cc-8c34-49f6-aeac-3fc162f78574",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
