@@ -2,7 +2,7 @@
 
 A mini implementation of LaunchLayer, the provisioning control plane in NVIDIA DSX OS, for bare-metal machines and VMs over REST and MCP, that exposes them to Cluster API as Kubernetes nodes. It runs on a laptop against KubeVirt, Keycloak, Cluster API and either NICo or its API simulator, with the servers and their BMCs and DPUs simulated.
 
-> Personal learning project, not affiliated with NVIDIA. LaunchLayer's code is not public as of November 2026, so this project is modelled on NVIDIA's public documentation for NVKE, NiCO DSX Exchange available at this time.
+> Personal learning project, not affiliated with NVIDIA. LaunchLayer's code is not public as of November 2026, so this project is modelled on NVIDIA's public documentation for NVKE, NiCO, and DSX Exchange available at this time.
 
 ## Why this exists
 
@@ -39,7 +39,7 @@ Progress is available at `GET /v1/operations/{id}`. Delete and reboot run as ope
 
 | Method | Path | Purpose |
 |---|---|---|
-| POST | `/v1/plans` | Validate a `create` request and reserve its quota slot without creating; returns a plan id valid for five minutes |
+| POST | `/v1/plans` | Validate a `create` request and reserve its quota slot without creating; returns a `plan_id` valid for five minutes |
 | POST | `/v1/instances` | Create from a request body or a `plan_id`; returns 202 and an operation |
 | GET | `/v1/instances`, `/v1/instances/{id}` | List, get |
 | DELETE | `/v1/instances/{id}` | Delete, as an operation |
@@ -55,19 +55,19 @@ Instance types: `bm-gpu-8x` for bare metal; `vm-small` and `vm-medium` for VMs.
 |---|---|
 | `launchlayer-mini` | The Go service that provisions bare-metal servers through NICo and VMs through KubeVirt behind one REST API. Keycloak authenticates each caller, and the service enforces the organization's quota, records every instance and operation in Postgres, and runs a reconciler that calls the providers until each record matches the state they report and releases what was allocated when a provider fails |
 | `launchlayer-mcp` | An MCP server that exposes the same API to AI agents, with plans that reserve quota before an instance is created, confirmation tokens before one is deleted or rebooted, a rate limit and an audit log of every call |
-| `operator` | A Cluster API infrastructure provider modelled on CAPLL, the Cluster API Provider for LaunchLayer, whose `LaunchLayerCluster` and `LaunchLayerMachine` controllers call the REST API to turn instances into Kubernetes nodes, the way NVKE consumes LaunchLayer |
+| `operator` | An implementation of CAPLL, the Cluster API Provider for LaunchLayer, with the kinds and fields NVKE documents, whose `LaunchLayerCluster` and `LaunchLayerMachine` controllers call the REST API to turn instances into Kubernetes nodes, the way NVKE consumes LaunchLayer |
 | Keycloak | This service's OAuth2 issuer, separate from NICo's own |
 | Postgres | Organizations, instances, operations, audit log; also the job queue |
 | NICo | NVIDIA Infra Controller, run unmodified in its local development mode |
-| kind cluster | Runs KubeVirt and the per-organization VM namespaces |
+| `kind` cluster | Runs KubeVirt and the per-organization VM namespaces |
 
 ## Hardware simulation
 
 | Hardware | Simulated by |
 |---|---|
 | Servers, BMCs and DPUs | NICo's machine-a-tron simulator, which serves mock Redfish BMCs and hosts so that machines reach `Ready` without real servers |
-| KVM | nothing on this machine. kind inside Docker Desktop exposes no KVM and KubeVirt's arm64 build will not run a VM without it, so VMs are verified against KubeVirt's fake clientset and a fake backend; the install itself runs and a Linux host with KVM boots them unchanged |
-| Kubernetes nodes | kind, where nodes are Docker containers |
+| KVM | nothing on this machine. `kind` inside Docker Desktop exposes no KVM and KubeVirt's arm64 build will not run a VM without it, so VMs are verified against KubeVirt's fake clientset and a fake backend; the install itself runs and a Linux host with KVM boots them unchanged |
+| Kubernetes nodes | `kind`, where nodes are Docker containers |
 
 ## How it maps to NVIDIA
 
@@ -115,7 +115,7 @@ flowchart TD
 8. The machine boots, runs the join script it was given, and registers with the tenant's cluster. The workload cluster is not a separate place. It is these machines once they have joined.
 9. CAPLL, meanwhile, polls LaunchLayer for its instance the same way, and when it is `Ready` writes the address into the `Machine` and marks it ready, which is all Cluster API needs from a provider.
 
-In this project, `launchlayer-mini` is LaunchLayer, `operator/` is CAPLL with its two resource kinds, and the kind cluster runs KubeVirt and hosts the controller. nico-sim stands in for NICo and the servers. NVKE belongs to the layer above and is out of scope. Cluster API and its kubeadm providers are installed into the kind cluster in step 9 and drive the operator the way NVKE would, up to the point where a machine would boot, which the stand-in machines never do.
+In this project, `launchlayer-mini` is LaunchLayer, `operator/` is CAPLL with its two resource kinds, and the `kind` cluster runs KubeVirt and hosts the controller. nico-sim stands in for NICo and the servers. NVKE belongs to the layer above and is out of scope. Cluster API and its `kubeadm` providers are installed into the `kind` cluster in step 9 and drive the operator the way NVKE would, up to the point where a machine would boot, which the stand-in machines never do.
 
 NVKE is "an open-source Kubernetes management system that an AI factory operator installs to create and run Kubernetes clusters for its customers" ([What is NVKE](https://docs.nvidia.com/nvke/documentation/overview/what-is-nvke)). The operator bootstraps the site and installs the management plane, an administrator configures the infrastructure provider, and the tenant submits the cluster YAML, whose `launchLayer` objects carry `siteID` and `orgID` on the cluster and `instanceType` and `hostOSProfile` on the control plane and each node pool ([site and tenant cluster flow](https://docs.nvidia.com/nvke/documentation/reference/site-and-tenant-cluster-flow), [LaunchLayer provider](https://docs.nvidia.com/nvke/documentation/install-nvke/configure-an-infrastructure-provider-launch-layer)). The management plane itself runs on Postgres and Temporal, and LaunchLayer is one of its infrastructure providers alongside CAPNICo, the Cluster API Provider for NICo, which drives NICo directly.
 
@@ -132,18 +132,18 @@ NVIDIA's NVKE documentation describes LaunchLayer as an OAuth2-secured API over 
 | `operator` | CAPLL, with the same `LaunchLayerCluster` and `LaunchLayerMachine` kinds, which NVKE uses to get machines |
 | `launchlayer-mcp` | An MCP server behind the DSX Agent Gateway, whose deployment docs configure a target named `launchlayer-mcp` |
 
-The power and cooling agents in NVIDIA's demos are built by partners such as Phaidra, integrate through DSX Exchange, and do not provision machines. The MCP server here serves a different kind of agent, one that operates infrastructure through the same API a person uses.
+The power and cooling agents in NVIDIA's demos are built by partners such as Phaidra, integrate through DSX Exchange, and do not provision machines. The MCP server here serves the agent that operates infrastructure.
 
 ## Design notes
 
-- Every provider call is safe to repeat, because a tick can be cut off by a crash and run again with no record of how far it got: creates look the name up before posting, deletes treat 404 as success, and status writes set absolute values.
-- Idempotency is enforced by a unique index on (organization, idempotency key) in Postgres, which holds across restarts and replicas.
-- Background work is a reconciler, one goroutine that re-reads every in-flight instance from the provider on a timer, rather than a workflow engine. NICo runs Temporal for the machine workflow itself, and LaunchLayer's work above it is a few short idempotent calls plus reconciliation against NICo's reported state, so a second workflow engine would duplicate the layer below. With several replicas, each row is taken with `SELECT ... FOR UPDATE SKIP LOCKED` for the length of one transaction, so no two act on one instance and nothing has to expire.
-- Retryable provider errors are tried again on the next tick, up to three times, so the tick interval is the backoff. A 4xx response is permanent and releases what was created.
-- If a `release` keeps failing, the instance is marked `Flagged` rather than silently dropped.
-- A request for another organization's instance returns 404, not 403.
-- Agents use the same API, auth and quotas as humans, with additional restrictions: the agent client has a lower quota and a rate limit, a `create` needs a prior plan that holds its quota slot, a `delete` or `reboot` needs a confirmation token, no tool operates in bulk, and every call is written to an audit log with its request ID. In production the Agent Gateway handles authentication, tenant identity and coarse rate limits, while validation, permissions, confirmation and audit stay in the server.
-- NICo and KubeVirt are accessed through Go interfaces, so unit tests can substitute fakes and `httptest` servers that return errors or hang.
+- Every provider call is idempotent, because a tick can be interrupted by a crash and run again with no record of its progress: a create looks the name up before posting, a delete treats 404 as success, and a status write sets an absolute value.
+- A unique index on (organization, idempotency key) makes a retried `POST /v1/instances` return the original instance across restarts and replicas.
+- Background work is a reconciler rather than a workflow engine, because NICo already runs Temporal for the machine workflow and LaunchLayer's work above it is a few idempotent calls and a periodic read of NICo's state.
+- Replicas share the reconcile work through `SELECT ... FOR UPDATE SKIP LOCKED` on each instance row for the length of one transaction, so no lease exists and nothing expires.
+- A retryable provider error is retried on the next tick up to three times, so the tick interval is the backoff, while a 4xx response is permanent and releases what was created. A release that itself keeps failing marks the instance `Flagged`, so an allocated machine is never dropped silently.
+- A request for another organization's instance returns 404, so the instance's existence is not disclosed.
+- An agent client differs from a human client in six restrictions: a lower quota, a rate limit, a plan before an instance is created, a confirmation token before one is deleted or rebooted, no tool that operates in bulk, and a tool name on every audit row. In production the Agent Gateway handles authentication, tenant identity and coarse rate limits, and validation, permissions, confirmation and audit stay in the server.
+- NICo and KubeVirt are called through Go interfaces, so that tests substitute fakes and `httptest` servers that return errors or hang.
 
 ## Repo layout
 
@@ -174,23 +174,23 @@ brew install go kind kubectl helm kubebuilder clusterctl hey devspace virtctl jq
 
 | Tool | What it is | Used for |
 |---|---|---|
-| go | the Go compiler and toolchain | building and running every binary |
-| kind | runs a Kubernetes cluster inside Docker containers | the `launch` and `nico` clusters |
-| kubectl | the Kubernetes command-line client | inspecting and applying things in a cluster |
-| helm | package manager for Kubernetes; a chart is a bundle of manifests | NICo's dependencies, KubeVirt |
-| kubebuilder | scaffolds a Go project for a custom resource and controller | generating the `operator/` folder |
-| clusterctl | installs Cluster API and its providers into a cluster | the management cluster in step 9 |
-| hey | HTTP load generator | the load test; reports p50 and p99 latency |
-| devspace | builds a project's images and deploys them into a cluster from a config file in the repo | NICo's dev stack |
-| virtctl | KubeVirt's command-line client | starting, stopping and opening a console on VMs |
-| jq | command-line JSON processor | NICo's scripts and the token commands |
+| `go` | the Go compiler and toolchain | building and running every binary |
+| `kind` | runs a Kubernetes cluster inside Docker containers | the `launch` and `nico` clusters |
+| `kubectl` | the Kubernetes command-line client | inspecting and applying things in a cluster |
+| `helm` | package manager for Kubernetes; a chart is a bundle of manifests | NICo's dependencies, KubeVirt |
+| `kubebuilder` | scaffolds a Go project for a custom resource and controller | generating the `operator/` folder |
+| `clusterctl` | installs Cluster API and its providers into a cluster | the management cluster in step 9 |
+| `hey` | HTTP load generator | the load test; reports p50 and p99 latency |
+| `devspace` | builds a project's images and deploys them into a cluster from a config file in the repo | NICo's dev stack |
+| `virtctl` | KubeVirt's command-line client | starting, stopping and opening a console on VMs |
+| `jq` | command-line JSON processor | NICo's scripts and the token commands |
 | coreutils | GNU utilities; provides `gtimeout` | NICo's deploy verification on macOS |
 
 Docker Desktop provides the Docker engine that everything runs on and needs about 6 GB of memory (Settings, Resources). NICo and KubeVirt each need several gigabytes, so an 8 GB machine runs one at a time: NICo while building the bare-metal path, KubeVirt while building the VM path.
 
 ### Local services
 
-Create `deploy/kind.yaml` by hand, since nothing generates it.
+`deploy/kind.yaml` is written by hand, since nothing generates it.
 
 ```yaml
 kind: Cluster
@@ -227,7 +227,7 @@ The service talks to NICo's REST API, and two things can answer it. The default 
 
 #### nico-sim
 
-[nico-sim](https://github.com/dsx-ai-factory/nvke/tree/main/controller/nico-sim) is NVIDIA's NICo-compatible API simulator in the NVKE repo, used to develop NVKE's own NICo provider without hardware. It serves NICo's REST API under `/v2/org/{org}/carbide/` from SQLite, with a mock backend in which instances reach Ready instantly, and it seeds a site, a VPC, instance types and a tenant whose ids are in `.env.example`.
+[nico-sim](https://github.com/dsx-ai-factory/nvke/tree/main/controller/nico-sim) is NVIDIA's NICo-compatible API simulator in the NVKE repo, used to develop NVKE's own NICo provider without hardware. It serves NICo's REST API under `/v2/org/{org}/carbide/` from SQLite, with a mock backend in which instances reach `Ready` instantly, and it seeds a site, a VPC, instance types and a tenant whose ids are in `.env.example`.
 
 ```sh
 cd ~/CODE && git clone --depth 1 --filter=blob:none https://github.com/dsx-ai-factory/nvke
@@ -235,11 +235,11 @@ cd nvke/controller/nico-sim && make build
 NICO_VMS_VM_BACKEND=mock ./bin/nico-sim          # listens on :18080, dashboard at /ui/
 ```
 
-Its token is the fixed string `nico-simctl-token` and its org is `novxwn552ssc`; the `NICO_*` block in `.env.example` holds those and the seeded ids. Machines are not modelled, so `GET /machine` returns an empty list.
+nico-sim accepts the fixed token `nico-simctl-token` and serves the organization `novxwn552ssc`; the `NICO_*` block in `.env.example` holds both and the seeded ids. Machines are not modelled, so `GET /machine` returns an empty list.
 
 #### NICo dev stack
 
-The dev stack in the [infra-controller](https://github.com/dsx-ai-factory/infra-controller) repo is NICo itself, compiled and deployed into a kind cluster with its dependencies (cert-manager, Postgres, Vault, Temporal and a Keycloak of its own), with Machine-a-Tron supplying mock BMCs and hosts so that machines reach Ready with no servers. It is the more faithful target: NICo's real status transitions, error bodies with their `retryable` flag, Keycloak-issued tokens under NICo's role model, and the conflict and precondition responses the API specifies, where the simulator returns plausible data. The repo's [devspace README](https://github.com/dsx-ai-factory/infra-controller/blob/main/dev/deployment/devspace/README.md) is the authority for the commands.
+The dev stack in the [infra-controller](https://github.com/dsx-ai-factory/infra-controller) repo is NICo itself, compiled and deployed into a `kind` cluster with its dependencies (cert-manager, Postgres, Vault, Temporal and a Keycloak of its own), with Machine-a-Tron supplying mock BMCs and hosts so that machines reach `Ready` with no servers. It is the more faithful target: NICo's real status transitions, error bodies with their `retryable` flag, Keycloak-issued tokens under NICo's role model, and the conflict and precondition responses the API specifies, where the simulator returns plausible data. The repo's [`devspace` README](https://github.com/dsx-ai-factory/infra-controller/blob/main/dev/deployment/devspace/README.md) is the authority for the commands.
 
 It builds every image inside Docker, including NICo's Rust services, and needs about 2 GiB of Docker memory per CPU core; on an 8 GB machine the Rust compile was killed for memory after seven hours even with parallelism capped, so it is a realistic target only with 16 GB or more. The build derives a version from git tags, which an ordinary clone includes.
 
@@ -272,12 +272,12 @@ curl -fsS http://localhost:18388/v2/org/test-org/nico/machine -H "Authorization:
 
 The client in `internal/clients/nico` works against either target; only the `NICO_*` values in `.env` change.
 
-## Build steps
+## How this project was built
 
 ### 1. Set up
 
-- Write `deploy/kind.yaml` (contents under Running it), create the kind cluster, start Postgres.
-- Create the folders in Repo layout and initialise the module. The argument is the module path, which prefixes every internal import and by convention matches the repo URL so that `go get` can locate the code once published. The command itself never contacts GitHub.
+- Wrote `deploy/kind.yaml` (contents under Running it), created the `kind` cluster, started Postgres.
+- Created the folders in Repo layout and initialised the module.
 
   ```sh
   go mod init github.com/archangelinux/dsx-launchlayer-mini
@@ -287,12 +287,11 @@ The client in `internal/clients/nico` works against either target; only the `NIC
 
 ### 2. Instances API
 
-Build the API with no login and no real provisioning, so requests are saved to Postgres and stay `Pending`.
+Built the API with no authentication and no provisioning, so that requests were saved to Postgres and stayed `Pending`.
 
-- `POST /v1/instances` validates the body and saves the instance.
-- `GET` returns one instance or a list; `DELETE` removes it.
-- Reject a bad `type` or `instance_type` with `400` and an error naming the allowed values.
-- Require an `Idempotency-Key` header and enforce it with a unique index, so a retried request returns the original instance instead of creating a second one.
+- `POST /v1/instances` validates the body and saves the instance, `GET` returns one instance or a list, and `DELETE` removes it.
+- A bad `type` or `instance_type` is rejected with `400` and an error naming the allowed values.
+- An `Idempotency-Key` header is required and enforced with a unique index, so a retried request returns the original instance rather than creating a second one.
 
 Dependencies: `github.com/jackc/pgx/v5` (Postgres driver).
 
@@ -300,11 +299,11 @@ Dependencies: `github.com/jackc/pgx/v5` (Postgres driver).
 
 ### 3. Authentication
 
-Add authentication so that every request belongs to an organization. Keycloak is an open-source server that issues access tokens; the API only verifies them.
+Added authentication so that every request belongs to an organization. Keycloak is an open-source server that issues access tokens, which the API verifies.
 
-- Start Keycloak (under Running it) and run `scripts/keycloak-setup.sh`, which creates the `launchlayer` realm and one service-account client per organization (`orange-org`, `lemon-labs`, and `launchlayer-agent` for step 8) and prints the secrets to put in `.env`. The same objects can be made by hand in the admin console: a client with client authentication and service accounts enabled, and nothing else.
-- Write middleware that verifies the bearer token with Keycloak's public keys and maps the token's client ID to an organization.
-- Scope every query to that organization, and add a per-organization quota for each provision type.
+- Started Keycloak as under Running it and ran `scripts/keycloak-setup.sh`, which creates the `launchlayer` realm and one service-account client per organization (`orange-org`, `lemon-labs`, and `launchlayer-agent` for step 8) and prints the secrets for `.env`. The same objects can be made by hand in the admin console: a client with client authentication and service accounts enabled, and nothing else.
+- Wrote middleware that verifies the bearer token with Keycloak's public keys and maps the token's client ID to an organization.
+- Scoped every query to that organization and added a per-organization quota for each provision type.
 
 Dependencies: `github.com/coreos/go-oidc/v3` (validates Keycloak JWTs via its discovery endpoint).
 
@@ -312,20 +311,20 @@ Dependencies: `github.com/coreos/go-oidc/v3` (validates Keycloak JWTs via its di
 
 ### 4. NICo
 
-Bring up a NICo API as described under Running it, nico-sim by default, and confirm its seeded site, VPC and instance types are visible through the REST API. Those listings are the first look at NICo's API shape, which the client in step 5 mirrors, and their ids go into `.env`.
+Started a NICo API as described under Running it, nico-sim by default, and confirmed that its seeded site, VPC and instance types were visible through the REST API. Those listings were the first look at NICo's API shape, which the client in step 5 mirrors, and their ids went into `.env`.
 
 **Check:** `GET /site` and `GET /vpc?siteId=...` on the running target return the seeded site and VPC, and `make integration` passes `TestInstanceLifecycle`, which creates an instance, waits for `Ready`, finds it again by name and deletes it.
 
 ### 5. NICo client
 
-Write the Go client for the subset of NICo's REST API the service uses. The API lives under `/v2/org/{org}/nico/`, takes a bearer token, and returns errors as `{"source","message","data","retryable"}`; the [OpenAPI spec](https://github.com/dsx-ai-factory/infra-controller/blob/main/rest-api/openapi/spec.yaml) and the [REST reference](https://docs.nvidia.com/infra-controller/rest-api-reference/) are the sources.
+Wrote the Go client for the subset of NICo's REST API the service uses. The API lives under `/v2/org/{org}/nico/`, takes a bearer token, and returns errors as `{"source","message","data","retryable"}`; the [OpenAPI spec](https://github.com/dsx-ai-factory/infra-controller/blob/main/rest-api/openapi/spec.yaml) and the [REST reference](https://docs.nvidia.com/infra-controller/rest-api-reference/) are the sources.
 
-- Give the HTTP client a timeout, pass the request's context through, and forward `X-Request-ID`.
-- Treat timeouts, `5xx`, `429` and errors whose body says `retryable: true` as retryable, and other `4xx` as permanent.
+- The HTTP client has a timeout, passes the request's context through and forwards `X-Request-ID`.
+- Timeouts, `5xx`, `429` and errors whose body says `retryable: true` are retryable, and other `4xx` are permanent.
 - NICo has no idempotency key, so the client makes creation idempotent: VPCs are named after the organization and instances after the instance id, and each `create` first looks up by name.
 - Methods: list machines, ensure VPC, create instance, get instance, delete instance (404 is success), reboot (`PATCH` with `triggerReboot: true`).
 - `os_profile` and `instance_type` map to NICo's `operatingSystemId` and `instanceTypeId`, which are ids the dev stack assigns; the mapping is configured in step 6 once they are known.
-- Test it against `httptest` servers before pointing it at NICo.
+- The client was tested against `httptest` servers before it was pointed at NICo.
 
 Dependencies: none; the standard `net/http` client and `net/http/httptest`.
 
@@ -346,7 +345,7 @@ The handler inserts the instance and its operation in one transaction and return
 
 #### Reconciler
 
-The work itself is done by one goroutine that ticks every five seconds. A tick lists every instance in `Pending`, `Provisioning`, `Ready` or `Deleting`, takes each row in turn, asks the provider, NICo for bare metal and KubeVirt for VMs, what it needs to know, and writes the result. No tick waits for anything: the provider's own workflow carries the machine from accepted to Ready, and the reconciler only reads where it has got to.
+The work itself is done by one goroutine that ticks every five seconds. A tick lists every instance in `Pending`, `Provisioning`, `Ready` or `Deleting`, takes each row in turn, reads the instance's state from the provider, NICo for bare metal and KubeVirt for VMs, and writes the result. No tick waits for anything, because the provider's own workflow carries the machine from accepted to `Ready` and the reconciler only reads the state it has reached.
 
 | status | what a tick does |
 |---|---|
@@ -361,7 +360,7 @@ Each row is taken with `select ... for update skip locked` inside a transaction 
 
 #### Retries, failure and release
 
-Provider errors are classified by the NICo client's `IsRetryable`. A retryable error while creating, releasing or rebooting is tried again on the next tick, so the tick interval is the backoff, and the reconciler gives up after three attempts. A permanent error fails at once. An error while reading an instance's state never fails the instance, because an unreachable provider says nothing about the machine; only the readiness timeout does. A failure releases whatever the provider holds with one idempotent delete, since NICo's workflow has already rolled back its own stages, and marks the instance `Failed` with the reason. A release that itself keeps failing marks the instance `Flagged`, because a machine may remain allocated that a person must look at.
+Provider errors are classified by the NICo client's `IsRetryable`. A retryable error while creating, releasing or rebooting is tried again on the next tick, so the tick interval is the backoff, and the reconciler gives up after three attempts. A permanent error fails at once. An error while reading an instance's state never fails the instance, because an unreachable provider says nothing about the machine; only the readiness timeout does. A failure releases whatever the provider holds with one idempotent delete, since NICo's workflow has already rolled back its own stages, and marks the instance `Failed` with the reason. A release that itself keeps failing marks the instance `Flagged`, because a machine may remain allocated that an operator has to inspect.
 
 Every provider call is safe to repeat: creates look the name up before posting, deletes treat 404 as success, and every status write sets an absolute value. That is what lets a tick be repeated after a crash with no record of how far the previous one got.
 
@@ -379,15 +378,13 @@ Files: `internal/store/operations.go`, `lock.go`; `internal/ops/reconciler.go`, 
 
 **Check:** the server is killed while an instance is `Provisioning`, and after a restart the next tick reads NICo's state and the instance reaches `Ready` with nothing resumed. With NICo forced to fail, every instance ends `Failed` and no NICo instance is left allocated. A NICo instance forced into `Error` after it was `Ready` is marked `Failed` on the next tick.
 
-#### Why not a workflow engine
+#### Refactor: from a workflow engine to a reconciler
 
-An earlier design of this step modelled a `create` as a workflow, in which a pool of workers claimed operations with a sixty-second lease, ran `ensure_vpc` and `create_instance`, then held the operation inside a `wait_ready` step for up to fifteen minutes, renewing the lease while it polled NICo. The redesign kept the two short calls and removed the wait, because the long-running process it was waiting on belongs to NICo. NICo REST runs Temporal as its "workflow orchestration engine used by NICo REST for multi-step operations (instance provisioning, reboot, release)" ([What is NICo](https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico)), and NICo Flow "persists its tasks in its own PostgreSQL database and runs them through Temporal" ([infra-controller README](https://github.com/dsx-ai-factory/infra-controller)). Power, boot, OS install, network attachment and their retries and rollbacks are orchestrated one layer down, and Temporal's guarantee that a workflow "can run, and keep running, for years, even if the underlying infrastructure fails" ([Temporal workflows](https://docs.temporal.io/workflows)) is already paid for there. A second workflow engine above NICo would orchestrate a process that has an orchestrator, and it would add Temporal's own cluster, namespaces and workers to the layer whose only work is to ask NICo for something and later ask how it went.
+This step was first built as a workflow engine, in which a pool of workers claimed operations with a sixty-second lease, ran `ensure_vpc` and `create_instance`, then held the operation inside a `wait_ready` step for up to fifteen minutes, renewing the lease while it polled NICo. The reconciler described above replaced it, keeping the two short calls and removing the wait, because the long-running process the wait watched belongs to NICo. NICo REST runs Temporal as its "workflow orchestration engine used by NICo REST for multi-step operations (instance provisioning, reboot, release)" ([What is NICo](https://docs.nvidia.com/infra-controller/documentation/overview/what-is-nico)), and NICo Flow "persists its tasks in its own PostgreSQL database and runs them through Temporal" ([infra-controller README](https://github.com/dsx-ai-factory/infra-controller)). Power, boot, OS install, network attachment and their retries and rollbacks are orchestrated one layer down, and Temporal's guarantee that a workflow "can run, and keep running, for years, even if the underlying infrastructure fails" ([Temporal workflows](https://docs.temporal.io/workflows)) is already paid for there. A second workflow engine above NICo would orchestrate a process that has an orchestrator, and it would add Temporal's own cluster, namespaces and workers to the layer whose only work is to ask NICo for something and later ask how it went.
 
-What LaunchLayer owns is tenancy, quota, the catalog mapping and the record of what each tenant asked for, together with reflecting NICo's state back to callers. Its background work is therefore reconciliation in the sense Kubernetes gives the word, "control loops that watch the state of your cluster, then make or request changes where needed", each trying "to move the current cluster state closer to the desired state" ([Kubernetes controllers](https://kubernetes.io/docs/concepts/architecture/controller/)). The CAPLL-style controller in step 9 is written that way against this API, so the two layers share one model.
+What LaunchLayer owns is tenancy, quota, the catalog mapping and the record of what each tenant asked for, together with reflecting NICo's state back to callers. Its background work is therefore reconciliation in the sense Kubernetes gives the word, "control loops that watch the state of your cluster, then make or request changes where needed", each trying "to move the current cluster state closer to the desired state" ([Kubernetes controllers](https://kubernetes.io/docs/concepts/architecture/controller/)). The CAPLL provider in step 9 is written that way against this API, so the two layers share one model.
 
-#### Sources of truth
-
-NICo is the truth about machines, and LaunchLayer is the truth about intent, meaning what each tenant asked for and what their quota allows. LaunchLayer's instance status is a continuously refreshed view of NICo rather than something written once at the end of a workflow. Each layer treats the one below it as authoritative for what exists, which is what lets each layer stay small. LaunchLayer never reasons about hardware, and NICo never reasons about tenants' quotas.
+The two designs differ as follows:
 
 | the earlier design, a workflow engine | the current design, a reconciler |
 |---|---|
@@ -399,9 +396,13 @@ NICo is the truth about machines, and LaunchLayer is the truth about intent, mea
 | a worker goroutine held for the whole provisioning time | one `GetInstance` per in-flight instance per tick |
 | the operation record stops at `done` | a `Ready` instance is still re-read, so drift is noticed |
 
-#### Lease
+#### Sources of truth
 
-A lease is a lock with an expiry, and it is needed when the holder may die without releasing it and the work it guards is long. An earlier design of this step, in which a worker claimed an operation and held it inside a `wait_ready` step for up to fifteen minutes while it polled NICo, needed a lease because a worker that died during the wait would otherwise have kept the operation claimed forever. Once the unit of work is one HTTP call per instance per tick, the database's own row lock is enough, and there is no `claimed_until` and nothing to renew. The alternative for several replicas is to run one active reconciler chosen by leader election, which is what Kubernetes does with Lease objects so that "only one instance of a component is running at any given time" ([Kubernetes Leases](https://kubernetes.io/docs/concepts/architecture/leases/)). Row locks are the simpler choice for this project and need no new component. Leader election becomes relevant in step 10 if more than one replica is deployed.
+NICo is the truth about machines, and LaunchLayer is the truth about intent, meaning what each tenant asked for and what their quota allows. LaunchLayer's instance status is a continuously refreshed view of NICo rather than something written once at the end of a workflow. Each layer treats the one below it as authoritative for what exists, which is what lets each layer stay small. LaunchLayer never reasons about hardware, and NICo never reasons about tenants' quotas.
+
+#### Why no lease
+
+A lease is a lock with an expiry, and it is needed when the holder may die without releasing it and the work it guards is long. The workflow engine needed one because a worker held an operation inside `wait_ready` for up to fifteen minutes, and a worker that died during the wait would otherwise have kept the operation claimed forever. Once the unit of work is one HTTP call per instance per tick, the database's own row lock is enough, and there is no `claimed_until` and nothing to renew. The alternative for several replicas is to run one active reconciler chosen by leader election, which is what Kubernetes does with Lease objects so that "only one instance of a component is running at any given time" ([Kubernetes Leases](https://kubernetes.io/docs/concepts/architecture/leases/)). Row locks are the simpler choice for this project and need no new component. Leader election becomes relevant in step 10 if more than one replica is deployed.
 
 #### Polling
 
@@ -417,9 +418,9 @@ The cost is one `GetInstance` per instance per tick. NICo exposes the instance c
 
 ### 7. KubeVirt and VMs
 
-The `vm` instance type runs on KubeVirt in the `launch` cluster. Without a reachable cluster, a `vm` create is accepted by the API and then fails in the engine with the reason that no cluster with KubeVirt is configured, so the gap is visible rather than silent.
+The `vm` instance type runs on KubeVirt in the `launch` cluster. Without a reachable cluster, a `vm` create is accepted by the API and then fails in the reconciler with the reason that no cluster with KubeVirt is configured, so the gap is visible rather than silent.
 
-On Apple silicon the VMs cannot boot. KubeVirt runs each VM with QEMU, the Quick Emulator, which executes a guest either through KVM, the Kernel-based Virtual Machine feature of the Linux kernel that runs guest instructions directly on the processor, or through TCG, the Tiny Code Generator, which translates them in software and which `useEmulation` permits. The kind node is a container inside Docker Desktop's own virtual machine, which exposes no KVM, and KubeVirt's arm64 build accepts only the `host-passthrough` processor mode, which exists only under KVM; its admission webhook rejects any other model with "host-passthrough is the only model supported on Arm64". The install, the client, the engine steps and their tests all work here, and a VM reaching `Ready` needs a Linux host with KVM or an x86 machine, where `useEmulation` works as documented.
+On Apple silicon the VMs cannot boot. KubeVirt runs each VM with QEMU, the Quick Emulator, which executes a guest either through KVM, the Kernel-based Virtual Machine feature of the Linux kernel that runs guest instructions directly on the processor, or through TCG, the Tiny Code Generator, which translates them in software and which `useEmulation` permits. The `kind` node is a container inside Docker Desktop's own virtual machine, which exposes no KVM, and KubeVirt's arm64 build accepts only the `host-passthrough` processor mode, which exists only under KVM; its admission webhook rejects any other model with "host-passthrough is the only model supported on Arm64". The install, the client, the reconciler steps and their tests all work here, and a VM reaching `Ready` needs a Linux host with KVM or an x86 machine, where `useEmulation` works as documented.
 
 #### Install
 
@@ -435,7 +436,7 @@ kubectl -n kubevirt wait kv kubevirt --for condition=Available --timeout=15m
 kubectl apply -f deploy/vm-cirros.yaml && virtctl start cirros && virtctl console cirros
 ```
 
-On Docker Desktop the `kind` Docker network is created with a maximum transmission unit, or MTU, of 65535, the largest packet an interface will send, and kind's node and every pod inherit that value. KubeVirt gives each VM a tap device, a virtual network interface that QEMU reads and writes as the guest's network card, and sets its MTU to match the pod's; a tap device cannot carry 65535, so the first boot fails with `failed to set MTU on tap device`. The network therefore has to exist with the conventional MTU of 1500 before the cluster is created, which the Local services section does by creating it explicitly.
+On Docker Desktop the `kind` Docker network is created with a maximum transmission unit, or MTU, of 65535, the largest packet an interface will send, and `kind`'s node and every pod inherit that value. KubeVirt gives each VM a tap device, a virtual network interface that QEMU reads and writes as the guest's network card, and sets its MTU to match the pod's; a tap device cannot carry 65535, so the first boot fails with `failed to set MTU on tap device`. The network therefore has to exist with the conventional MTU of 1500 before the cluster is created, which the Local services section does by creating it explicitly.
 
 #### Steps
 
@@ -451,7 +452,7 @@ A `reboot` uses KubeVirt's restart subresource. The namespace is derived from th
 
 Dependencies: `kubevirt.io/client-go` (typed client for VirtualMachine objects; brings `k8s.io/client-go` with it).
 
-**Check:** a `vm` instance boots to a login prompt in `virtctl console`, and a connection attempted from another organization's namespace is refused. On this machine the check stops at the boot for the reason above. The VM is created in the organization's namespace with its NetworkPolicy and the launcher pod starts, and the client and engine paths are covered by their tests against KubeVirt's fake clientset and a fake VM backend.
+**Check:** a `vm` instance boots to a login prompt in `virtctl console`, and a connection attempted from another organization's namespace is refused. On this machine the check stops at the boot for the reason above. The VM is created in the organization's namespace with its NetworkPolicy and the launcher pod starts, and the client and reconciler paths are covered by their tests against KubeVirt's fake clientset and a fake VM backend.
 
 ### 8. MCP server
 
@@ -462,17 +463,17 @@ Dependencies: `kubevirt.io/client-go` (typed client for VirtualMachine objects; 
 | tool | rule |
 |---|---|
 | `list_instances`, `get_instance`, `get_operation` | read-only |
-| `plan_instance` | validates a request and reserves its quota slot without creating anything; returns a plan id valid for five minutes |
-| `create_instance` | accepts only a plan id, so an agent must plan before it acts |
+| `plan_instance` | validates a request and reserves its quota slot without creating anything; returns a `plan_id` valid for five minutes |
+| `create_instance` | accepts only a `plan_id`, so an agent plans before it acts |
 | `delete_instance`, `reboot_instance` | return a confirmation token on the first call and act only on a second call that presents it |
 
 No tool operates on more than one instance.
 
 #### Guardrails
 
-Every input schema carries descriptions, and the two catalog fields carry enumerations, so the agent sees the allowed values before calling. Every error names the field, the accepted values and what was sent. A token bucket from `x/time/rate` limits the agent to one call per second with bursts of five. Confirmation tokens are single-use, bound to one action on one instance, and expire after five minutes. The plan id doubles as the idempotency key of the `create`, so a plan is executed at most once.
+Every input schema carries descriptions, and the two catalog fields carry enumerations, so the agent sees the allowed values before calling. Every error names the field, the accepted values and what was sent. A token bucket from `x/time/rate` limits the agent to one call per second with bursts of five. Confirmation tokens are single-use, bound to one action on one instance, and expire after five minutes. The `plan_id` doubles as the idempotency key of the `create`, so a plan is executed at most once.
 
-A plan does three jobs. As a dry run, it tells the agent whether a request is valid and whether quota is available before anything is allocated, so the agent can show the person what it is about to do. As a binding, it fixes the request that was checked, because `create_instance` accepts only the plan id and the API executes the saved request rather than arguments the model typed a second time. As a reservation, it holds one quota slot of its type: the quota count adds live plans to the instances that hold capacity, and the plan is inserted under the same organization row lock the `create` uses, so concurrent plans cannot promise one slot twice and a direct create cannot take a slot a plan holds. A plan stays live until an instance is created from it, which sets `executed_at` inside the `create` transaction, or until `expires_at` passes. No job enforces expiry. Every count and lookup compares `expires_at` with the current time, so an expired plan simply stops matching. The cost of the reservation is that a plan nobody executes keeps its slot for the rest of its five minutes, and with the agent organization's quota of one, an abandoned plan blocks the next create for that long.
+A plan does three jobs. As a dry run, it tells the agent whether a request is valid and whether quota is available before anything is allocated, so the agent can show the person what it is about to do. As a binding, it fixes the request that was checked, because `create_instance` accepts only the `plan_id` and the API executes the saved request rather than arguments the model typed a second time. As a reservation, it holds one quota slot of its type: the quota count adds live plans to the instances that hold capacity, and the plan is inserted under the same organization row lock the `create` uses, so concurrent plans cannot promise one slot twice and a direct create cannot take a slot a plan holds. A plan stays live until an instance is created from it, which sets `executed_at` inside the `create` transaction, or until `expires_at` passes. No job enforces expiry. Every count and lookup compares `expires_at` with the current time, so an expired plan simply stops matching. The cost of the reservation is that a plan nobody executes keeps its slot for the rest of its five minutes, and with the agent organization's quota of one, an abandoned plan blocks the next create for that long.
 
 The audit log is written by the API rather than by the MCP binary, since the API is where the data is: a middleware records every mutating request with the organization, method, path, request id, status and body, and the MCP client sends the tool name in an `X-Agent-Tool` header so that each row also says which tool made it. Requests from humans land in the same table with an empty tool.
 
@@ -492,13 +493,15 @@ Dependencies: `github.com/modelcontextprotocol/go-sdk` (MCP server), `golang.org
 
 **Check:** the five scenarios pass, and every tool call appears in `audit_log` with its request id.
 
-### 9. CAPLL-style controller
-NVKE obtains machines from LaunchLayer through CAPLL, the Cluster API Provider for LaunchLayer, whose controller calls LaunchLayer's REST API. This step builds the same kind of client: a Kubernetes controller that consumes `launchlayer-mini`.
+### 9. CAPLL
+
+NVKE obtains machines from LaunchLayer through CAPLL, the Cluster API Provider for LaunchLayer, whose controller calls LaunchLayer's REST API. This step builds that provider against `launchlayer-mini`, with the kinds and fields NVKE documents for CAPLL and the undocumented middle filled in from the Cluster API contract.
 
 #### Why
-At this stage, a user can already call LaunchLayer directly. The system currently returns a machine with an OS and an IP. A machine is not a cluster. To turn N machines into a cluster, someone has to install Kubernetes on each machine, generate join tokens, bring up the control plane, register the nodes, and then maintenance for as long as the cluster exists: notice a dead node and replace it, add nodes when the autoscaler asks, rotate every node during an upgrade. The tenant who called LaunchLayer directly would be writing all of that themselves, against LaunchLayer's API, and so would every other tenant.
 
-Cluster API is that work written once, and it does not know what a LaunchLayer is. It works in terms of Machine objects and expects something to make each Machine represent a real server. CAPLL is the adapter here that does so, and it is deliberately specific, in the same way a device driver is specific to one device so that the operating system above it can stay generic. Writing the small specific piece is the price of reusing the large generic one. The alternative is a platform-specific cluster manager for LaunchLayer, which would be CAPLL plus a rewrite of everything Cluster API already does.
+At this stage a tenant can call LaunchLayer directly and receive a machine with an operating system and an IP address, which is not yet a Kubernetes cluster. Turning machines into a cluster means installing Kubernetes on each one, generating join tokens, starting the control plane and registering the nodes, and then maintaining the cluster for as long as it exists by replacing a dead node, adding nodes when the autoscaler asks and rotating every node during an upgrade. A tenant who called LaunchLayer directly would write all of that against LaunchLayer's API, and so would every other tenant.
+
+Cluster API is that work written once. It knows nothing about LaunchLayer, works in terms of `Machine` objects and expects an infrastructure provider to back each `Machine` with a real server, which is what CAPLL does. The provider is specific to LaunchLayer so that Cluster API above it stays generic, and writing the small specific piece is the cost of reusing the large generic one. The alternative, a cluster manager specific to LaunchLayer, would be CAPLL plus a rewrite of everything Cluster API already does.
 
 #### Cluster API's four providers
 
@@ -513,7 +516,7 @@ Cluster API is deliberately ignorant of two things, how a machine is obtained an
 
 For one `Machine`, the core creates the object, the bootstrap provider produces its join script, the infrastructure provider obtains its hardware, and the core moves the `Machine` forward once both have reported ready. The providers never talk to each other. The one link between CABPK and CAPLL is the name of a Secret that CABPK writes on the `Machine` as `spec.bootstrap.dataSecretName` and CAPLL reads, so that the script travels to the machine as `user_data`. CABPK generates a cloud-init document that installs the kubelet and runs `kubeadm init` on the first control-plane node or `kubeadm join` with a one-time token on every other node, and it generates join tokens for workers only after KCP reports the control plane initialised.
 
-The roles are split so that each can be replaced on its own. On AWS the infrastructure provider becomes CAPA and the bootstrap provider stays CABPK, because kubeadm works the same on any Linux machine. The operator in this step is the infrastructure provider role and nothing else.
+The roles are split so that each can be replaced on its own. On AWS the infrastructure provider becomes CAPA and the bootstrap provider stays CABPK, because `kubeadm` works the same on any Linux machine. The operator in this step is the infrastructure provider role and nothing else.
 
 #### Resources
 
@@ -557,7 +560,7 @@ The machine controller acts on the difference between spec and status, and every
 
 The cluster controller has nothing to provision, because the organization behind the client credentials already fixes the site and VPC on the server side, so it reports `ready` and `VPCReady` as soon as the object exists. The controllers own nothing inside the cluster, and their only effect is on the API. They are the reconcile loop of step 6 one layer up, with Kubernetes objects as the store of intent and the REST API as the reality they poll.
 
-Credentials come from the Secret NVKE's CAPLL uses, `launchlayer-credentials` in `capll-system` with `issuerURL`, `clientID`, `clientSecret` and `scopes`, and the API address from the `--base-url` flag. When the Secret is absent, `OIDC_ISSUER`, `LAUNCHLAYER_CLIENT_ID` and `LAUNCHLAYER_CLIENT_SECRET` from the environment are used, which is how the operator runs from a terminal against the kind cluster. The client sends `X-Agent-Tool: launchlayermachine`, so its rows in the audit log name the controller.
+Credentials come from the Secret NVKE's CAPLL uses, `launchlayer-credentials` in `capll-system` with `issuerURL`, `clientID`, `clientSecret` and `scopes`, and the API address from the `--base-url` flag. When the Secret is absent, `OIDC_ISSUER`, `LAUNCHLAYER_CLIENT_ID` and `LAUNCHLAYER_CLIENT_SECRET` from the environment are used, which is how the operator runs from a terminal against the `kind` cluster. The client sends `X-Agent-Tool: launchlayermachine`, so its rows in the audit log name the controller.
 
 #### Running it
 
@@ -573,7 +576,7 @@ The unit tests run the controllers against controller-runtime's fake client and 
 
 #### Under Cluster API
 
-`clusterctl init` installs Cluster API core and the kubeadm bootstrap and control-plane providers into the kind cluster, which then plays the management cluster. The operator's CRDs carry the label `cluster.x-k8s.io/v1beta2: v1beta1`, whose key names the contract version the kinds implement and whose value names the CRD version that implements it. The older v1beta1 contract reported readiness in a `status.ready` boolean and failures in `failureReason`. It is deprecated since Cluster API 1.11 and read until 1.16 in April 2027, and the operator implements the current one. Changing the label on installed CRDs while objects exist leaves core with a stale view of them, so after a relabel the core controller is restarted with `kubectl rollout restart deploy/capi-controller-manager -n capi-system`. `operator/config/samples/cluster-api/tenant-a.yaml` then defines a workload cluster the way NVKE would: a `Cluster` pointing at a `LaunchLayerCluster` and a `KubeadmControlPlane` of one replica whose machine template is a `LaunchLayerMachineTemplate`.
+`clusterctl init` installs Cluster API core and the `kubeadm` bootstrap and control-plane providers into the `kind` cluster, which then plays the management cluster. The operator's CRDs carry the label `cluster.x-k8s.io/v1beta2: v1beta1`, whose key names the contract version the kinds implement and whose value names the CRD version that implements it. The older v1beta1 contract reported readiness in a `status.ready` boolean and failures in `failureReason`. It is deprecated since Cluster API 1.11 and read until 1.16 in April 2027, and the operator implements the current one. Changing the label on installed CRDs while objects exist leaves core with a stale view of them, so after a relabel the core controller is restarted with `kubectl rollout restart deploy/capi-controller-manager -n capi-system`. `operator/config/samples/cluster-api/tenant-a.yaml` then defines a workload cluster the way NVKE would: a `Cluster` pointing at a `LaunchLayerCluster` and a `KubeadmControlPlane` of one replica whose machine template is a `LaunchLayerMachineTemplate`.
 
 ```sh
 clusterctl init
@@ -581,7 +584,7 @@ kubectl apply -f operator/config/samples/cluster-api/tenant-a.yaml
 kubectl get cluster,kubeadmcontrolplane,machines,launchlayermachines
 ```
 
-From there nothing is applied by hand. Core marks the cluster's infrastructure ready from the `LaunchLayerCluster`, the control-plane provider creates a `Machine` and stamps a `LaunchLayerMachine` from the template, the bootstrap provider writes the node's cloud-init into a Secret and names it on the `Machine`, and the operator creates the instance with that script as `user_data`, thirteen kilobytes of kubeadm configuration. Two waits in the machine controller exist for this path. An object Cluster API created, recognisable by its `cluster.x-k8s.io/cluster-name` label, is owned by its `Machine` only a moment after creation, so the controller waits for the owner before it reads the bootstrap reference, and it waits again until the bootstrap Secret is named. Both are the ordering the Cluster API contract describes, and without the first the instance was created a few seconds too early with no script. The `Machine` is read as unstructured, so the operator depends on the two contract fields it uses rather than on a Cluster API release.
+From there nothing is applied by hand. Core marks the cluster's infrastructure ready from the `LaunchLayerCluster`, the control-plane provider creates a `Machine` and stamps a `LaunchLayerMachine` from the template, the bootstrap provider writes the node's cloud-init into a Secret and names it on the `Machine`, and the operator creates the instance with that script as `user_data`, thirteen kilobytes of `kubeadm` configuration. Two waits in the machine controller exist for this path. An object Cluster API created, recognisable by its `cluster.x-k8s.io/cluster-name` label, is owned by its `Machine` only a moment after creation, so the controller waits for the owner before it reads the bootstrap reference, and it waits again until the bootstrap Secret is named. Both are the ordering the Cluster API contract describes, and without the first the instance was created a few seconds too early with no script. The `Machine` is read as unstructured, so the operator depends on the two contract fields it uses rather than on a Cluster API release.
 
 The join never completes on this machine, because a nico-sim instance has no operating system to run the cloud-init, so core reports the `Machine` `Provisioned` with the address and then waits for a node that never registers. Workers go one step less far, since their join tokens are only generated once the control plane is initialised. Deleting the `Cluster` cascades the other way: core deletes the `Machine`, the `LaunchLayerMachine` is deleted with it, and the operator's finalizer releases the instance before the object goes.
 
@@ -589,7 +592,7 @@ Dependencies: added by Kubebuilder inside `operator/` (`sigs.k8s.io/controller-r
 
 Files: `operator/api/v1beta1/`, `operator/internal/launchlayer/client.go`, `operator/internal/controller/`, `operator/config/samples/cluster-api/`.
 
-**Check:** applying a `LaunchLayerCluster` and a `LaunchLayerMachine` by hand creates an instance, and the machine reports `ready`, an address and `MachineProvisioned` `True`; deleting the machine deletes the instance before the object disappears. Under Cluster API, applying the sample workload cluster produces one `Machine` in phase Provisioned with `InfrastructureReady` `True` and the instance's address, and an instance whose `user_data` is the kubeadm cloud-init; deleting the `Cluster` releases the instance.
+**Check:** applying a `LaunchLayerCluster` and a `LaunchLayerMachine` by hand creates an instance, and the machine reports `ready`, an address and `MachineProvisioned` `True`; deleting the machine deletes the instance before the object disappears. Under Cluster API, applying the sample workload cluster produces one `Machine` in phase `Provisioned` with `InfrastructureReady` `True` and the instance's address, and an instance whose `user_data` is the `kubeadm` cloud-init; deleting the `Cluster` releases the instance.
 
 ### 10. Deploy and observe
 
