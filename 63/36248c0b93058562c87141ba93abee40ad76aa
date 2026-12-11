@@ -1,0 +1,28 @@
+README.md
+  s_5ed45fedc4f46e::t_0d043826ba7524 42,62,69-70,118,179-186,279,439,466,474,476,519,563,579,587
+  s_5ed45fedc4f46e::t_1c418a8493d88e 58,139-146,177-178,193,238,290,292-294,304-306,314,320,322-323,327,348,381,383,385,387,399,401-405,421,423,455,467,496-498,502-504
+  h_e97ec9402955fe 5,135,275,280,302
+  s_5ed45fedc4f46e::t_ad1db115184d35 363
+  s_5ed45fedc4f46e::t_17c063eb019d8e 230,242,595
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.7",
+  "base_commit_sha": "6336248c0b93058562c87141ba93abee40ad76aa",
+  "prompts": {},
+  "humans": {
+    "h_e97ec9402955fe": {
+      "author": "archangelinux <mthrange@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_5ed45fedc4f46e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1fe8ca79-f22f-4a07-818b-96667d7e792f",
+        "model": "claude-fable-5-1"
+      },
+      "human_author": "archangelinux <mthrange@gmail.com>"
+    }
+  }
+}
